@@ -549,12 +549,14 @@ def test_the_levels_actually_in_use_are_reported():
     assert (rig.out.levels["USE_LT201_START"], rig.out.levels["USE_LT201_STOP"]) == (75.0, 90.0)
 
 
-def test_a_manual_start_of_the_standby_does_not_knock_out_the_running_pump():
+@pytest.mark.parametrize("duty, standby", [("P201A", "P201B"), ("P201B", "P201A")])
+def test_a_manual_start_of_the_standby_does_not_knock_out_the_running_pump(duty, standby):
     rig = Rig()
+    rig.plc.duty = duty
     rig.measure["LT201"] = 50.0
     rig.scan(5)
-    assert rig.running["P201A"]
-    rig.manual("P201B", True)                # written straight to the coil
+    assert rig.running[duty]
+    rig.manual(standby, True)                # written straight to the coil
     rig.scan(3)
-    assert rig.running["P201A"] and not rig.running["P201B"]
-    assert not rig.operator.command["P201B"]
+    assert rig.running[duty] and not rig.running[standby]
+    assert not rig.operator.command[standby]
