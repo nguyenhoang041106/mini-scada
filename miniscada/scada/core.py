@@ -109,18 +109,18 @@ class Scada:
         for device in PUMPS:
             key = f"{device}_RUN"
             if bits[key] != self._bits[key]:
-                self.log.add(now, "equipment", f"{device} {'started' if bits[key] else 'stopped'}")
+                self.log.add(now, "equipment", f"{R.label(device)} {'started' if bits[key] else 'stopped'}")
         for device in VALVES:
             for limit, word in (("OPEN", "opened"), ("CLOSED", "closed")):
                 key = f"{device}_{limit}"
                 if bits[key] and not self._bits[key]:
-                    self.log.add(now, "equipment", f"{device} {word}")
+                    self.log.add(now, "equipment", f"{R.label(device)} {word}")
         step = int(inputs["BACKWASH_STEP"])
         if step != self._step:
             self.log.add(now, "equipment", f"Backwash: {BACKWASH_STEPS[step]}")
         if int(inputs["DUTY"]) != self._duty:
             pump = "P201A" if int(inputs["DUTY"]) == 1 else "P201B"
-            self.log.add(now, "equipment", f"Duty filter pump is now {pump}")
+            self.log.add(now, "equipment", f"Duty filter pump is now {R.label(pump)}")
 
     def _apply(self, transitions):
         words = {"raised": "ALARM", "cleared": "Cleared", "acked": "Acknowledged"}
@@ -211,16 +211,16 @@ class Scada:
             fresh = self._read_table("discrete_inputs", self.client.read_discrete_inputs)
             present = fresh[f"{device}_OPEN" if device in VALVES else f"{device}_RUN"]
             self.client.write_coils(address, [False, present])
-        self._log_operator(f"{device} set to {'AUTO' if auto else 'MANUAL'}")
+        self._log_operator(f"{R.label(device)} set to {'AUTO' if auto else 'MANUAL'}")
 
     def _set_command(self, request):
         device, on = self._device(request), self._boolean(request, "on")
         _, address = R.locate(f"{device}_AUTO")
         if self.client.read_coils(address, 1)[0]:
-            raise CommandError(f"{device} is in automatic; switch it to manual first")
+            raise CommandError(f"{R.label(device)} is in automatic; switch it to manual first")
         self.client.write_coil(address + 1, on)
         words = ("OPEN", "CLOSE") if device in VALVES else ("RUN", "STOP")
-        self._log_operator(f"{device} command: {words[0] if on else words[1]}")
+        self._log_operator(f"{R.label(device)} command: {words[0] if on else words[1]}")
 
     def _set_setpoint(self, request):
         name, value = request.get("name"), request.get("value")
@@ -232,7 +232,8 @@ class Scada:
             raise CommandError(f"{name} must be a number from {low:g} to {high:g}")
         _, address = R.locate(name)
         self.client.write_register(address, R.to_raw(name, value))
-        self._log_operator(f"{name} changed to {value:g}")
+        _, unit, title, _ = R.SETPOINT_INFO[name[3:]]
+        self._log_operator(f"{title}: changed to {value:g} {unit}")
 
     def _pulse(self, coil, message):
         _, address = R.locate(coil)

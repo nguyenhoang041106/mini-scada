@@ -132,7 +132,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._host_allowed():
             return
         path = unquote(urlsplit(self.path).path)
-        if path == "/api/meta":
+        if path == "/mode.json":           # the static copy of this file says false
+            self._json(HTTPStatus.OK, {"live": True})
+        elif path == "/api/meta":
             self._json(HTTPStatus.OK, meta(live=True))
         elif path == "/api/stream":
             self._stream()

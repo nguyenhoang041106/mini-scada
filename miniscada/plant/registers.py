@@ -72,18 +72,30 @@ def _inputs():
     return [Point("inputs", i, *row) for i, row in enumerate(rows)]
 
 
-_SETPOINT_SCALES = {
-    "LT101_START": (100, "%"), "LT101_STOP": (100, "%"),
-    "LT201_START": (100, "%"), "LT201_STOP": (100, "%"),
-    "CL_SETPOINT": (100, "mg/L"), "DOSE_MANUAL": (10, "%"),
-    "BACKWASH_DP": (10, "kPa"), "BACKWASH_TIME": (1, "s"), "DEMAND_FACTOR": (1, "%"),
+# name: (scale, unit, title, note)
+SETPOINT_INFO = {
+    "LT101_START": (100, "%", "Intake starts below", "T-101 level"),
+    "LT101_STOP": (100, "%", "Intake stops above", "T-101 level"),
+    "LT201_START": (100, "%", "Filtration starts below", "T-201 level"),
+    "LT201_STOP": (100, "%", "Filtration stops above", "T-201 level"),
+    "CL_SETPOINT": (100, "mg/L", "Chlorine target", "automatic dosing"),
+    "DOSE_MANUAL": (10, "%", "Dosing speed", "when P-301 is in manual"),
+    "BACKWASH_DP": (10, "kPa", "Backwash starts at", "filter pressure drop"),
+    "BACKWASH_TIME": (1, "s", "Wash duration", "per backwash"),
+    "DEMAND_FACTOR": (1, "%", "Town demand", "percent of the normal daily pattern"),
 }
+
+
+def label(device):
+    """P201A -> P-201A, the way it is written on a drawing."""
+    letters = len(device) - len(device.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+    return f"{device[:letters]}-{device[letters:]}"
 
 
 def _holding():
     points = []
     for index, (name, (default, low, high)) in enumerate(SETPOINT_LIMITS.items()):
-        scale, unit = _SETPOINT_SCALES[name]
+        scale, unit, _, _ = SETPOINT_INFO[name]
         points.append(Point("holding", index, f"SP_{name}", scale, unit,
                             f"setpoint, {low:g} to {high:g}, default {default:g}"))
     return points

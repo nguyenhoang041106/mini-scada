@@ -9,7 +9,9 @@ from .alarm_list import DEFINITIONS
 def meta(live):
     return {
         "live": live,
-        "setpoints": {f"SP_{name}": {"min": low, "max": high, "unit": R.POINTS[f"SP_{name}"].unit}
+        "setpoints": {f"SP_{name}": {"min": low, "max": high, "unit": R.SETPOINT_INFO[name][1],
+                                     "title": R.SETPOINT_INFO[name][2],
+                                     "note": R.SETPOINT_INFO[name][3]}
                       for name, (_, low, high) in SETPOINT_LIMITS.items()},
         "faults": list(FAULTS),
         "alarms": {d.id: {"tag": d.tag, "kind": d.kind, "limit": d.limit,

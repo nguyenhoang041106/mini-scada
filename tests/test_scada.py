@@ -60,9 +60,9 @@ def test_manual_transfer_is_bumpless_then_commands_work(bench):
     bench.scada.command({"type": "command", "device": "P401", "on": False})
     frame = bench.run(10)
     assert frame["d"]["P401_RUN"] == 0 and frame["d"]["P401_AUTO"] == 0
-    assert "P401 stopped" in bench.messages("equipment")
-    assert "P401 set to MANUAL" in bench.messages("operator")
-    assert "P401 command: STOP" in bench.messages("operator")
+    assert "P-401 stopped" in bench.messages("equipment")
+    assert "P-401 set to MANUAL" in bench.messages("operator")
+    assert "P-401 command: STOP" in bench.messages("operator")
 
 
 @pytest.mark.parametrize("command", [
@@ -91,7 +91,7 @@ def test_setpoint_change_is_written_and_logged(bench):
     bench.scada.command({"type": "setpoint", "name": "SP_CL_SETPOINT", "value": 1.25})
     frame = bench.run(5)
     assert frame["sp"]["SP_CL_SETPOINT"] == 1.25
-    assert any("SP_CL_SETPOINT" in m and "1.25" in m for m in bench.messages("operator"))
+    assert "Chlorine target: changed to 1.25 mg/L" in bench.messages("operator")
 
 
 def test_alarm_raise_acknowledge_and_clear(bench):

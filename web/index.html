@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:">
+  <title>Mini SCADA: water treatment plant</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Water treatment plant</h1>
+    <span id="mode-badge" class="badge">Loading</span>
+    <span id="comms" class="comms">Connecting…</span>
+    <span class="clock">Plant time <strong id="clock">--:--:--</strong></span>
+  </header>
+
+  <div id="banner" class="banner" hidden>
+    <span id="banner-mark"></span>
+    <span id="banner-text"></span>
+    <button type="button" id="banner-ack">Acknowledge</button>
+  </div>
+
+  <div id="replay" class="replay" hidden>
+    <button type="button" id="play">Pause</button>
+    <label>Speed
+      <select id="speed">
+        <option value="10">10×</option>
+        <option value="60" selected>60×</option>
+        <option value="300">300×</option>
+      </select>
+    </label>
+    <label class="scrub">Position
+      <input type="range" id="scrub" min="0" value="0" step="1">
+    </label>
+    <label>Jump to
+      <select id="chapter"><option value="">choose an incident…</option></select>
+    </label>
+    <p>Recorded run of the real program. Plant controls are switched off; you can acknowledge alarms.</p>
+  </div>
+
+  <nav class="tabs" aria-label="Screens">
+    <a href="#overview">Overview</a>
+    <a href="#trends">Trends</a>
+    <a href="#alarms">Alarms <span id="alarm-count" class="count" hidden></span></a>
+    <a href="#events">Events</a>
+    <a href="#control">Control</a>
+  </nav>
+
+  <main>
+    <section id="overview" class="screen">
+      <div class="overview">
+        <div class="panel mimic-panel">
+          <svg id="mimic" role="group" aria-label="Plant diagram"></svg>
+          <p class="key">
+            <span><i class="swatch running"></i> running or open</span>
+            <span><i class="swatch stopped"></i> stopped or closed</span>
+            <span><b>M</b> manual</span>
+            <span>Select a pump or valve to operate it.</span>
+          </p>
+        </div>
+        <aside class="panel">
+          <h2>Alarms</h2>
+          <ul id="overview-alarms" class="alarm-list"></ul>
+          <h2>Readings</h2>
+          <dl id="readings" class="readings"></dl>
+        </aside>
+      </div>
+    </section>
+
+    <section id="trends" class="screen" hidden>
+      <div class="toolbar" role="group" aria-label="Time range">
+        <span>Show the last</span>
+        <button type="button" data-range="900">15 min</button>
+        <button type="button" data-range="3600" aria-pressed="true">1 h</button>
+        <button type="button" data-range="10800">3 h</button>
+        <button type="button" data-range="21600">6 h</button>
+        <span class="hint">of plant time</span>
+      </div>
+      <div id="charts" class="charts"></div>
+    </section>
+
+    <section id="alarms" class="screen" hidden>
+      <div class="toolbar">
+        <button type="button" id="ack-all">Acknowledge all</button>
+        <span class="hint">Priority 1 needs action now, 2 soon, 3 is for information.</span>
+      </div>
+      <div class="panel"><ul id="alarm-table" class="alarm-list full"></ul></div>
+    </section>
+
+    <section id="events" class="screen" hidden>
+      <div class="toolbar" role="group" aria-label="Event filter">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="alarm">Alarms</button>
+        <button type="button" data-filter="operator">Operator</button>
+        <button type="button" data-filter="equipment">Equipment</button>
+        <button type="button" data-filter="system">System</button>
+      </div>
+      <div class="panel"><ol id="event-list" class="events"></ol></div>
+    </section>
+
+    <section id="control" class="screen" hidden>
+      <p id="control-note" class="note" hidden></p>
+      <div class="columns">
+        <div class="panel">
+          <h2>Setpoints</h2>
+          <div id="setpoints"></div>
+        </div>
+        <div class="panel">
+          <h2>Actions</h2>
+          <p><button type="button" id="backwash">Start filter backwash</button></p>
+          <p id="backwash-state" class="hint"></p>
+          <p><button type="button" id="reset-faults">Reset equipment faults</button></p>
+          <p class="hint">A tripped pump stays tripped until its cause is gone and faults are reset.</p>
+          <h2>Training: inject faults</h2>
+          <p class="hint">These act on the simulator, not on a real plant.</p>
+          <div id="faults"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="faceplate" aria-labelledby="faceplate-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <noscript>This dashboard needs JavaScript.</noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -66,11 +66,17 @@ def test_nothing_outside_the_site_is_served(app, path):
     assert response.status == 404 and b"secret" not in data
 
 
+def test_server_says_it_is_live(app):
+    response, data = request(app, "GET", "/mode.json")
+    assert response.status == 200 and json.loads(data) == {"live": True}
+
+
 def test_meta_and_stream(app):
     response, data = request(app, "GET", "/api/meta")
     meta = json.loads(data)
     assert response.status == 200 and meta["live"] is True
-    assert meta["setpoints"]["SP_CL_SETPOINT"] == {"min": 0.2, "max": 2.0, "unit": "mg/L"}
+    chlorine = meta["setpoints"]["SP_CL_SETPOINT"]
+    assert (chlorine["min"], chlorine["max"], chlorine["unit"]) == (0.2, 2.0, "mg/L")
 
     server, _ = app
     connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
