@@ -6,7 +6,7 @@
 | M2 Water plant simulation and control logic | done |
 | M3 SCADA server (polling, alarms, events, history, HTTP) | done |
 | M4 Operator dashboard | done |
-| M5 Recorded demo mode | not started |
+| M5 Recorded demo mode | done |
 | M6 Docs, browser checks, independent review | not started |
 | M7 Improvements | not started |
 
@@ -38,3 +38,11 @@
 - Found by looking at it and by the tests, then fixed: a blocked inline style,
   an instrument box over the filter, device names without hyphens, and a tab
   pushed off a phone screen when the alarm badge showed.
+
+## M5
+- `python -m tools.record_demo` records 2.9 plant hours with seven incidents
+  from the real program (same plant, Modbus server and client, SCADA core).
+- The demo is `web/` served as plain files; a test re-records the run and
+  compares it with the committed file.
+- GitHub Actions workflows for tests and for publishing `web/` are written but
+  have never run, because nothing has been pushed.

@@ -3,9 +3,12 @@
 Skipped when Playwright or Google Chrome is not installed.
 """
 
+import functools
+import http.server
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -166,4 +169,83 @@ def test_all_tabs_stay_on_screen_on_a_phone_while_an_alarm_is_open(browser, app)
     right_edges = page.locator(".tabs a").evaluate_all(
         "links => links.map(link => link.getBoundingClientRect().right)")
     assert max(right_edges) <= 360
+    page.close()
+
+
+@pytest.fixture(scope="module")
+def static_site():
+    """web/ behind a plain file server, the way GitHub Pages would serve it."""
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    handler = functools.partial(Quiet, directory=str(ROOT / "web"))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/"
+    server.shutdown()
+
+
+def open_demo(browser, url, viewport):
+    page = browser.new_page(viewport=viewport)
+    page.problems = []
+    page.on("pageerror", lambda error: page.problems.append(str(error)))
+    page.on("console", lambda message: message.type in ("error", "warning")
+            and page.problems.append(message.text))
+    page.on("request", lambda request: "/api/" in request.url
+            and page.problems.append(f"demo called {request.url}"))
+    page.set_default_timeout(8000)
+    page.goto(url)
+    sync_api.expect(page.locator("#mode-badge")).to_have_text("Recorded demo")
+    sync_api.expect(page.locator("#clock")).not_to_have_text("--:--:--")
+    return page
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_the_demo_plays_on_a_plain_file_server(browser, static_site, viewport):
+    page = open_demo(browser, static_site, viewport)
+    first = page.locator("#clock").inner_text()
+    sync_api.expect(page.locator("#clock")).not_to_have_text(first)
+    for screen in SCREENS:
+        go(page, screen)
+        page.wait_for_timeout(500)
+        overflow = page.evaluate(
+            "document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        assert overflow <= 0, screen
+    sync_api.expect(page.locator("#control-note")).to_be_visible()
+    sync_api.expect(page.locator("#backwash")).to_be_disabled()
+    assert page.problems == []
+    page.close()
+
+
+def test_the_demo_can_jump_to_an_incident_and_acknowledge_it(browser, static_site):
+    page = open_demo(browser, static_site, DESKTOP)
+    page.locator("#play").click()
+    page.locator("#chapter").select_option(label="06:22 Filter pump P-201A trips")
+    sync_api.expect(page.locator("#clock")).to_contain_text("06:22")
+    page.locator("#play").click()
+    banner = page.locator("#banner")
+    sync_api.expect(banner).to_contain_text("P-201A filter feed pump fault")
+    page.locator("#play").click()
+    go(page, "alarms")
+    row = page.locator("#alarm-table li", has_text="P-201A filter feed pump fault")
+    row.get_by_role("button").click()
+    sync_api.expect(row).to_contain_text("active, acknowledged")
+    go(page, "events")
+    sync_api.expect(page.locator("#event-list")).to_contain_text("Acknowledged (in this browser)")
+    assert page.problems == []
+    page.close()
+
+
+def test_the_demo_slider_moves_and_play_restarts_from_the_end(browser, static_site):
+    page = open_demo(browser, static_site, DESKTOP)
+    scrub = page.locator("#scrub")
+    scrub.fill(scrub.get_attribute("max"))
+    sync_api.expect(page.locator("#play")).to_have_text("Play")
+    end = page.locator("#clock").inner_text()
+    page.locator("#play").click()
+    sync_api.expect(page.locator("#clock")).not_to_have_text(end)
+    sync_api.expect(page.locator("#clock")).to_contain_text("06:1")
+    assert page.problems == []
     page.close()
