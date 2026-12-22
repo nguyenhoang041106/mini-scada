@@ -7,18 +7,23 @@ only decides what is *requested*; an interlock can still refuse it.
 
 from dataclasses import dataclass, field
 
-from .physics import DOSE_MAX_G_H, PUMPS, VALVES, Actuators
+from .physics import (BACKWASH_M3H, CLEAR_TANK_AREA_M2, CLEAR_TANK_HEIGHT_M, DOSE_MAX_G_H, PUMPS,
+                      VALVES, Actuators)
 
 (BW_IDLE, BW_STOP_FEED, BW_CLOSE_FILTER, BW_OPEN_WASH, BW_WASH,
  BW_STOP_WASH, BW_CLOSE_WASH) = range(7)
 
 BACKWASH_STEP_TIMEOUT_S = 20.0
 BACKWASH_DP_DELAY_S = 10.0
-# Clear-water levels, %. Distribution stops above the level a backwash needs, so
-# there is always water left to wash a clogged filter.
-DISTRIBUTION_STOP_PCT, DISTRIBUTION_RESTART_PCT = 18.0, 25.0
-DISTRIBUTION_TRIP_PCT = 15.0
+BACKWASH_PUMP_PROOF_S = 5.0
+VALVE_TRAVEL_TIMEOUT_S = 15.0
+# Clear-water levels, %. These are the lowest values; a longer wash raises them,
+# see backwash_start_level. Distribution always stops above the level a wash
+# needs, so there is water left to clean a clogged filter.
+DISTRIBUTION_STOP_PCT, DISTRIBUTION_TRIP_PCT = 18.0, 15.0
+DISTRIBUTION_HYSTERESIS_PCT = 7.0
 BACKWASH_START_PCT, BACKWASH_ABORT_PCT = 15.0, 10.0
+BACKWASH_MARGIN_PCT = 2.0
 MIN_DOSING_FLOW_M3H = 10.0
 FILTER_VALVES = ("XV201", "XV202")
 WASH_VALVES = ("XV203", "XV204")
@@ -36,6 +41,13 @@ SETPOINT_LIMITS = {
     "BACKWASH_TIME": (90.0, 30.0, 300.0),
     "DEMAND_FACTOR": (100.0, 0.0, 200.0),
 }
+
+
+def backwash_start_level(wash_s):
+    """Lowest clear-water level from which a wash of this length can finish."""
+    used_m3 = BACKWASH_M3H * wash_s / 3600
+    used_pct = 100 * used_m3 / (CLEAR_TANK_AREA_M2 * CLEAR_TANK_HEIGHT_M)
+    return max(BACKWASH_START_PCT, BACKWASH_ABORT_PCT + used_pct + BACKWASH_MARGIN_PCT)
 
 
 def default_setpoints():
@@ -77,6 +89,10 @@ class Outputs:
     backwash_fault: bool
     inhibits: set
     duty: str
+    permits: dict         # device -> a start or open would be accepted now
+    release: set          # manual commands to forget: the device is not obeying
+    valve_faults: set     # valves that did not arrive in time
+    backwash_ready: bool
 
 
 class Plc:
@@ -91,6 +107,7 @@ class Plc:
         self._step_time = 0.0
         self._dp_time = 0.0
         self._dose_integral = 0.0
+        self._travel = dict.fromkeys(VALVES, 0.0)
 
     # -- sequence ------------------------------------------------------------
     def _backwash(self, sense, operator, dt):
@@ -98,7 +115,6 @@ class Plc:
         if operator.fault_reset:
             self.backwash_fault = False
         level = sense.values["LT201"]
-        level_ok = "LT201" not in sense.bad and level > BACKWASH_START_PCT
         all_auto = all(operator.auto[d] for d in BACKWASH_DEVICES)
 
         feeding = sense.running["P201A"] or sense.running["P201B"]
@@ -107,7 +123,7 @@ class Plc:
 
         if self.backwash_step == BW_IDLE:
             requested = operator.backwash_start or self._dp_time >= BACKWASH_DP_DELAY_S
-            if requested and level_ok and all_auto and not self.backwash_fault:
+            if requested and self._can_wash(sense, operator):
                 self._go(BW_STOP_FEED)
             return
 
@@ -124,7 +140,9 @@ class Plc:
 
         low = "LT201" in sense.bad or level < BACKWASH_ABORT_PCT
         stuck = step != BW_WASH and self._step_time > BACKWASH_STEP_TIMEOUT_S
-        if not all_auto or "P202" in sense.tripped or low or (stuck and not done):
+        dead = (step == BW_WASH and self._step_time > BACKWASH_PUMP_PROOF_S
+                and not sense.running["P202"])
+        if not all_auto or "P202" in sense.tripped or low or dead or (stuck and not done):
             self.backwash_fault = True
             self._go(BW_IDLE)
         elif done:
@@ -133,6 +151,11 @@ class Plc:
                 self._go(BW_IDLE)
             else:
                 self._go(step + 1)
+
+    def _can_wash(self, sense, operator):
+        return ("LT201" not in sense.bad and not self.backwash_fault
+                and sense.values["LT201"] > backwash_start_level(operator.setpoints["BACKWASH_TIME"])
+                and all(operator.auto[d] for d in BACKWASH_DEVICES))
 
     def _go(self, step):
         self.backwash_step = step
@@ -145,30 +168,39 @@ class Plc:
         value, bad = sense.values, sense.bad
         raw, clear = value["LT101"], value["LT201"]
 
+        # clear-water levels that depend on how long a wash takes
+        reserve = backwash_start_level(setpoints["BACKWASH_TIME"])
+        stop_supply = max(DISTRIBUTION_STOP_PCT, reserve + 3)
+        restart_supply = stop_supply + DISTRIBUTION_HYSTERESIS_PCT
+        trip_supply = max(DISTRIBUTION_TRIP_PCT, reserve)
+        filter_from = max(setpoints["LT201_START"], restart_supply + 2)
+        filter_to = max(setpoints["LT201_STOP"], filter_from + 5)
+
         # demands with hysteresis
         if raw < setpoints["LT101_START"]:
             self.intake_wanted = True
         elif raw > setpoints["LT101_STOP"]:
             self.intake_wanted = False
-        if clear < setpoints["LT201_START"]:
+        if clear < filter_from:
             self.filtration_wanted = True
-        elif clear > setpoints["LT201_STOP"]:
+        elif clear > filter_to:
             self.filtration_wanted = False
-        if clear > DISTRIBUTION_RESTART_PCT:
+        if clear > restart_supply:
             self.distribution_wanted = True
-        elif clear < DISTRIBUTION_STOP_PCT:
+        elif clear < stop_supply:
             self.distribution_wanted = False
         if raw < 10:
             self.raw_water_ok = False
         elif raw > 20:
             self.raw_water_ok = True
 
+        self._backwash(sense, operator, dt)
+
         # duty / standby
         other = "P201B" if self.duty == "P201A" else "P201A"
         if self.duty in sense.tripped and other not in sense.tripped:
             self.duty = other
-
-        self._backwash(sense, operator, dt)
+        other = "P201B" if self.duty == "P201A" else "P201A"
         step = self.backwash_step
         washing = step != BW_IDLE
 
@@ -215,14 +247,35 @@ class Plc:
             "P201B": feed_ok and not sense.running["P201A"],
             "P202": (proven(*WASH_VALVES) and filter_shut and good("LT201") and clear > BACKWASH_ABORT_PCT),
             "P301": value["FT201"] > MIN_DOSING_FLOW_M3H,
-            "P401": proven("XV401") and good("LT201") and clear > DISTRIBUTION_TRIP_PCT,
+            "P401": proven("XV401") and good("LT201") and clear > trip_supply,
         }
-        pumps = {p: wanted[p] and permit[p] for p in PUMPS}
+        # Both filter pumps asked for at once: only one may be let through.
+        if wanted[self.duty] and wanted[other] and permit[self.duty] and permit[other]:
+            permit[self.duty if self.duty in sense.tripped else other] = False
         inhibits = {p[:4] for p in PUMPS if wanted[p] and not permit[p]}
+        permits = {p: permit[p] and p not in sense.tripped for p in PUMPS}
+        pumps = {p: wanted[p] and permits[p] for p in PUMPS}
+
+        for v in VALVES:
+            permits[v] = True
+        for v in FILTER_VALVES:
+            permits[v] = wash_shut
+        for v in WASH_VALVES:
+            permits[v] = filter_shut and not any(valves[f] for f in FILTER_VALVES)
+
+        energised = {**pumps, **valves}
+        release = {d for d in PUMPS + VALVES
+                   if not operator.auto[d] and operator.command[d] and not energised[d]}
+
+        for v in VALVES:
+            arrived = v in (sense.open if valves[v] else sense.closed)
+            self._travel[v] = 0.0 if arrived else self._travel[v] + dt
+        valve_faults = {v for v in VALVES if self._travel[v] > VALVE_TRAVEL_TIMEOUT_S}
 
         dose = self._dose(value, bad, operator, pumps["P301"], dt)
         return Outputs(Actuators(pumps, valves, dose), step, self.backwash_fault,
-                       inhibits, self.duty)
+                       inhibits, self.duty, permits, release, valve_faults,
+                       step == BW_IDLE and self._can_wash(sense, operator))
 
     def _dose(self, value, bad, operator, running, dt):
         """Flow-paced dosing with PI trim on the chlorine residual."""

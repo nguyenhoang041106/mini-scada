@@ -66,6 +66,18 @@ class AlarmEngine:
     def state(self, alarm_id):
         return self._alarms[alarm_id].state
 
+    def occurrence(self, alarm_id):
+        """How many times this alarm has been raised."""
+        return self._alarms[alarm_id].occurrence
+
+    def restart(self, now):
+        """The controller's clock went back: forget times that are now ahead."""
+        for alarm in self._alarms.values():
+            alarm.pending_since = None
+            for name in ("raised", "cleared", "acked"):
+                if getattr(alarm, name) is not None:
+                    setattr(alarm, name, min(getattr(alarm, name), now))
+
     def update(self, values, now, bad=frozenset()):
         """Evaluate every alarm whose tag has a trustworthy value."""
         transitions = []

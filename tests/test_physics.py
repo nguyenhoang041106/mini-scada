@@ -138,3 +138,16 @@ def test_sensor_noise_is_repeatable_and_small():
         b.step(0.1, all_off())
         assert a.measurements() == b.measurements()
     assert a.measurements()["LT101"] == pytest.approx(a.raw_tank.level_pct, abs=0.3)
+
+
+def test_flow_through_a_part_open_filter_valve_is_reduced_in_proportion():
+    plant = physics.Plant(noise=False)
+    feeding = physics.Actuators(pumps={"P201A": True}, valves={"XV201": True, "XV202": True})
+    for _ in range(100):
+        plant.step(0.5, feeding)
+    full = plant.flows["filter"]
+    assert full > 50, "test needs water flowing"
+    plant.valves["XV202"].position = 0.5
+    plant.faults.add("XV202_STUCK")
+    plant.step(0.5, feeding)
+    assert plant.flows["filter"] == pytest.approx(full / 2, rel=0.01)

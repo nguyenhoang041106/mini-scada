@@ -43,10 +43,17 @@ class FrameDecoder:
         self._buffer = bytearray()
 
     def feed(self, data):
+        """Return the complete frames. A bad header raises FrameError, after the
+        good frames in front of it have been returned."""
         self._buffer += data
         frames = []
         while len(self._buffer) >= HEADER_SIZE:
-            transaction_id, size, unit_id = decode_header(bytes(self._buffer[:HEADER_SIZE]))
+            try:
+                transaction_id, size, unit_id = decode_header(bytes(self._buffer[:HEADER_SIZE]))
+            except FrameError:
+                if frames:
+                    break
+                raise
             end = HEADER_SIZE + size
             if len(self._buffer) < end:
                 break

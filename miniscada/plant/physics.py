@@ -19,6 +19,7 @@ BACKWASH_M3H = 150.0
 DISTRIBUTION_MAX_M3H = 130.0
 DOSE_MAX_G_H = 250.0
 CHLORINE_DECAY_PER_H = 0.3
+CLEAR_TANK_AREA_M2, CLEAR_TANK_HEIGHT_M = 16.0, 4.0
 
 # Filter feed pump curve  H = shutoff * (1 - (Q / max)^2)
 PUMP_SHUTOFF_KPA = 150.0
@@ -143,7 +144,7 @@ class Actuators:
 class Plant:
     def __init__(self, seed=0, noise=True, start_time_s=6 * 3600):
         self.raw_tank = Tank(area_m2=12.0, height_m=4.0, level_pct=65.0)
-        self.clear_tank = Tank(area_m2=16.0, height_m=4.0, level_pct=78.0)
+        self.clear_tank = Tank(CLEAR_TANK_AREA_M2, CLEAR_TANK_HEIGHT_M, level_pct=78.0)
         self.pumps = {name: Motor() for name in PUMPS}
         self.valves = {name: Valve() for name in VALVES}
         self.time_s = float(start_time_s)

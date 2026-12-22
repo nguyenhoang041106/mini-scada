@@ -48,6 +48,10 @@ def _discrete_inputs():
               ("BACKWASH_FAULT", "backwash sequence aborted")]
     names += [(f"{group}_INHIBIT", "a requested start is blocked by an interlock")
               for group in ("P101", "P201", "P202", "P301", "P401")]
+    names += [(f"{d}_OUT", "controller is commanding it on or open") for d in DEVICES]
+    names += [(f"{d}_PERMIT", "a start or open would be accepted now") for d in DEVICES]
+    names += [(f"{valve}_FAULT", "did not reach its commanded position") for valve in VALVES]
+    names += [("BACKWASH_READY", "a backwash would start if requested")]
     return [Point("discrete_inputs", i, name, description=text)
             for i, (name, text) in enumerate(names)]
 

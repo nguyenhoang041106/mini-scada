@@ -66,6 +66,8 @@ class PlantSimulator:
                 if f"{name}_TRIP" not in plant.faults:
                     motor.reset()
         self._outputs = self.plc.scan(self._sense(), operator, dt)
+        for device in self._outputs.release:
+            self._write(f"{device}_CMD", False)
         plant.step(dt, self._outputs.actuators,
                    demand_factor=operator.setpoints["DEMAND_FACTOR"] / 100)
         self.heartbeat = (self.heartbeat + 1) & 0xFFFF
@@ -86,6 +88,13 @@ class PlantSimulator:
         for name in VALVES:
             self._write(f"{name}_OPEN", plant.valves[name].is_open)
             self._write(f"{name}_CLOSED", plant.valves[name].is_closed)
+        for name, on in {**out.actuators.pumps, **out.actuators.valves}.items():
+            self._write(f"{name}_OUT", on)
+        for name, permitted in out.permits.items():
+            self._write(f"{name}_PERMIT", permitted)
+        for name in VALVES:
+            self._write(f"{name}_FAULT", name in out.valve_faults)
+        self._write("BACKWASH_READY", out.backwash_ready)
         for tag in ("LT101", "LT201", "AT201", "AT301"):
             self._write(f"{tag}_BAD", tag in plant.bad_sensors)
         self._write("BACKWASH_ACTIVE", out.backwash_step != 0)

@@ -15,10 +15,15 @@ export class LiveSource {
 
   async start() {
     this.meta = await (await fetch("api/meta")).json();
+    this.last = Date.now();
+    this.connect();
+    setInterval(() => { if (Date.now() - this.last > STALE_MS) this.onStatus(false); }, 1000);
+  }
+
+  connect() {
     const stream = new EventSource("api/stream");
-    let last = Date.now();
     stream.onmessage = (message) => {
-      last = Date.now();
+      this.last = Date.now();
       const data = JSON.parse(message.data);
       if (data.reset) { this.events = []; this.history = []; }
       this.events = this.events.concat(data.events).slice(-500);
@@ -26,8 +31,12 @@ export class LiveSource {
       this.onStatus(true);
       this.onUpdate({ frame: data.frame, events: this.events, history: this.history });
     };
-    stream.onerror = () => this.onStatus(false);
-    setInterval(() => { if (Date.now() - last > STALE_MS) this.onStatus(false); }, 1000);
+    stream.onerror = () => {
+      this.onStatus(false);
+      // The browser reconnects by itself after a dropped connection, but gives
+      // up when the server refuses (all viewer places taken): try again.
+      if (stream.readyState === EventSource.CLOSED) setTimeout(() => this.connect(), 3000);
+    };
   }
 
   async post(path, body) {
@@ -43,7 +52,11 @@ export class LiveSource {
 
   command(request) { return this.post("api/command", request); }
 
-  acknowledge(id) { return this.post("api/ack", id ? { id } : {}); }
+  /** Acknowledge the alarms the operator was looking at. */
+  acknowledge(shown) {
+    const alarms = shown.map(({ id, occurrence }) => ({ id, occurrence }));
+    return this.post("api/ack", { alarms });
+  }
 }
 
 export class ReplaySource {
@@ -86,5 +99,8 @@ export class ReplaySource {
 
   async command() { throw new Error("This is a recording: plant controls are switched off."); }
 
-  async acknowledge(id) { this.replay.acknowledge(id); this.emit(); }
+  async acknowledge(shown) {
+    for (const { id, occurrence } of shown) this.replay.acknowledge(id, occurrence);
+    this.emit();
+  }
 }

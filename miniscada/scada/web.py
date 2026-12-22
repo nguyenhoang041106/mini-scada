@@ -3,7 +3,7 @@
     GET  /api/meta      description of the plant
     GET  /api/stream    server-sent events, one message per poll
     POST /api/command   {"type": ...}
-    POST /api/ack       {"id": "..."} or {} for all
+    POST /api/ack       {"alarms": [{"id": "...", "occurrence": 1}, ...]}
 
 There are no user accounts. The server listens on the local machine only and
 refuses requests that another web site could make a browser send.
@@ -42,7 +42,8 @@ SECURITY_HEADERS = {
 class WebServer:
     """Poll the SCADA on one thread and serve browsers on others."""
 
-    def __init__(self, scada, web_dir, host="127.0.0.1", port=8000, interval=0.5, allow_hosts=()):
+    def __init__(self, scada, web_dir, host="127.0.0.1", port=8000, interval=0.5, allow_hosts=(),
+                 request_timeout=10):
         self.scada = scada
         self.web_dir = Path(web_dir).resolve()
         self.interval = interval
@@ -52,7 +53,9 @@ class WebServer:
         self.changed = threading.Condition()
         self.streams = 0
         self.stopping = threading.Event()
-        self.http = ThreadingHTTPServer((host, port), _Handler)
+        # a client that stops half way through a request is dropped
+        handler = type("Handler", (_Handler,), {"timeout": request_timeout})
+        self.http = ThreadingHTTPServer((host, port), handler)
         self.http.daemon_threads = True
         self.http.app = self
         self._threads = []
@@ -87,6 +90,16 @@ class WebServer:
         self.http.server_close()
         for thread in self._threads:
             thread.join(timeout=5)
+
+
+def _shown_alarms(payload):
+    """The (id, occurrence) pairs of an acknowledge request, or CommandError."""
+    rows = payload.get("alarms")
+    if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("id"), str)
+            and type(row.get("occurrence")) is int for row in rows):
+        raise CommandError('send {"alarms": [{"id": ..., "occurrence": ...}]}')
+    return [(row["id"], row["occurrence"]) for row in rows]
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -127,17 +140,33 @@ class _Handler(BaseHTTPRequestHandler):
         self._fail(HTTPStatus.FORBIDDEN, "host not allowed")
         return False
 
+    def _same_origin(self):
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        try:
+            return urlsplit(origin).netloc == self.headers.get("Host")
+        except ValueError:
+            return False
+
     # -- GET ------------------------------------------------------------------------
     def do_GET(self):
         if not self._host_allowed():
             return
-        path = unquote(urlsplit(self.path).path)
+        try:
+            path = unquote(urlsplit(self.path).path)
+        except ValueError:
+            self._fail(HTTPStatus.BAD_REQUEST, "bad address")
+            return
         if path == "/mode.json":           # the static copy of this file says false
             self._json(HTTPStatus.OK, {"live": True})
         elif path == "/api/meta":
             self._json(HTTPStatus.OK, meta(live=True))
         elif path == "/api/stream":
-            self._stream()
+            if self.headers.get("Sec-Fetch-Site") == "cross-site" or not self._same_origin():
+                self._fail(HTTPStatus.FORBIDDEN, "cross-origin request")
+            else:
+                self._stream()
         else:
             self._static(path)
 
@@ -167,16 +196,19 @@ class _Handler(BaseHTTPRequestHandler):
             for name, value in SECURITY_HEADERS.items():
                 self.send_header(name, value)
             self.end_headers()
-            event_id, history_time, first = 0, -1, True
+            event_id, history_time, generation = 0, -1, None
             while not app.stopping.is_set():
                 sequence = app.sequence
+                first = generation != app.scada.generation
+                if first:                     # new viewer, or the history restarted
+                    generation = app.scada.generation
+                    event_id, history_time = 0, -1
                 events = app.scada.events(after=event_id)
                 history = [row for row in app.scada.history() if row["t"] > history_time]
                 message = {"reset": first, "frame": app.scada.frame(),
                            "events": events, "history": history}
                 self.wfile.write(b"data: " + json.dumps(message, allow_nan=False).encode() + b"\n\n")
                 self.wfile.flush()
-                first = False
                 if events:
                     event_id = events[-1]["id"]
                 if history:
@@ -194,8 +226,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_allowed():
             return
-        origin = self.headers.get("Origin")
-        if origin is not None and urlsplit(origin).netloc != self.headers.get("Host"):
+        if not self._same_origin():
             self._fail(HTTPStatus.FORBIDDEN, "cross-origin request")
             return
         if self.headers.get_content_type() != "application/json":
@@ -212,15 +243,22 @@ class _Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError
-        except ValueError:
+        except TimeoutError:
+            self.close_connection = True
+            return
+        except (ValueError, RecursionError):
             self._fail(HTTPStatus.BAD_REQUEST, "not a JSON object")
             return
-        path = urlsplit(self.path).path
+        try:
+            path = urlsplit(self.path).path
+        except ValueError:
+            self._fail(HTTPStatus.BAD_REQUEST, "bad address")
+            return
         try:
             if path == "/api/command":
                 self.app.scada.command(payload)
             elif path == "/api/ack":
-                self.app.scada.acknowledge(payload.get("id"))
+                self.app.scada.acknowledge_shown(_shown_alarms(payload))
             else:
                 self._fail(HTTPStatus.NOT_FOUND, "not found")
                 return

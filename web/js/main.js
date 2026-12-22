@@ -21,7 +21,12 @@ function toast(message) {
 }
 
 const send = (request) => source.command(request).catch((error) => toast(error.message));
-const acknowledge = (id) => source.acknowledge(id).catch((error) => toast(error.message));
+const acknowledge = (shown) => source.acknowledge(shown).catch((error) => toast(error.message));
+
+// The banner changes by itself. A click that lands just after it changed was
+// aimed at the alarm that was there before, so it is ignored.
+const BANNER_SETTLE_MS = 600;
+let banner = { key: "", since: 0, alarm: null };
 
 const faceplate = new Faceplate($("faceplate"), send);
 const mimic = new Mimic($("mimic"), (device) => {
@@ -32,11 +37,13 @@ const trends = new Trends($("charts"));
 function render() {
   if (!view) return;
   const { frame, events, history } = view;
-  $("clock").textContent = clock(frame.t);
+  const everRead = Object.keys(frame.d).length > 0;
+  $("clock").textContent = everRead ? clock(frame.t) : "--:--:--";
   if (source.live) {
     const good = source.connected !== false && frame.comms;
     $("comms").textContent = source.connected === false ? "Server connection lost: values are old"
-      : frame.comms ? "Controller connected" : "Controller not responding: values are old";
+      : frame.comms ? "Controller connected"
+        : everRead ? "Controller not responding: values are old" : "Controller not responding";
     $("comms").className = good ? "comms" : "comms bad";
     document.body.classList.toggle("stale", !good);
   }
@@ -47,12 +54,13 @@ function render() {
   $("alarm-count").textContent = open;
   const top = unacked[0];
   $("banner").hidden = !top;
+  const key = top ? `${top.id}#${top.occurrence}` : "";
+  if (key !== banner.key) banner = { key, since: performance.now(), alarm: top };
   if (top) {
     $("banner").className = `banner p${top.priority}`;
     $("banner-mark").replaceChildren(chip(top));
     $("banner-text").textContent = `${clock(top.raised)}  ${top.message}` +
       (unacked.length > 1 ? `  (+${unacked.length - 1} more)` : "");
-    $("banner-ack").onclick = () => acknowledge(top.id);
   }
 
   mimic.update(frame);
@@ -93,7 +101,13 @@ function pressOnly(buttons, chosen) {
 
 function wire() {
   addEventListener("hashchange", () => { show(); scrollTo(0, 0); });
-  $("ack-all").addEventListener("click", () => acknowledge());
+  $("ack-all").addEventListener("click",
+    () => acknowledge(view.frame.alarms.filter((a) => a.state !== "acked")));
+  $("banner-ack").addEventListener("click", () => {
+    if (banner.alarm && performance.now() - banner.since >= BANNER_SETTLE_MS) {
+      acknowledge([banner.alarm]);
+    }
+  });
   $("backwash").addEventListener("click", () => send({ type: "backwash" }));
   $("reset-faults").addEventListener("click", () => send({ type: "reset" }));
   const ranges = document.querySelectorAll("[data-range]");
@@ -133,6 +147,10 @@ async function start() {
   source = live
     ? new LiveSource(update, (ok) => {
       if (source.connected !== ok) { source.connected = ok; render(); }
+      if (!ok && !view) {
+        $("comms").textContent = "Server unavailable or too many viewers: retrying";
+        $("comms").className = "comms bad";
+      }
     })
     : new ReplaySource(update);
   $("mode-badge").textContent = live ? "Live" : "Recorded demo";

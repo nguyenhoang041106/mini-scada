@@ -6,6 +6,7 @@ import pytest
 
 from miniscada.modbus.client import ModbusClient
 from miniscada.modbus.server import ServerThread
+from miniscada.plant import registers as R
 from miniscada.plant.simulator import PlantSimulator
 from miniscada.scada import alarms as A
 from miniscada.scada.core import CommandError, Scada
@@ -147,3 +148,122 @@ def test_events_are_appended_to_a_file(tmp_path):
         assert any(json.loads(line)["kind"] == "operator" for line in lines)
     finally:
         bench.close()
+
+
+# -- controller restart, sensors, operator requests ---------------------------
+
+def restart_controller(bench):
+    port = bench.server.port
+    bench.server.stop()
+    bench.sim = PlantSimulator(seed=2)
+    bench.server = ServerThread(bench.sim.store, host="127.0.0.1", port=port).start()
+
+
+def test_trends_and_alarms_carry_on_after_the_controller_restarts(bench):
+    bench.run(1200)
+    before = bench.scada.generation
+    restart_controller(bench)
+    bench.run(60)
+    now = bench.scada.frame()["t"]
+    history = bench.scada.history()
+    assert history[-1]["t"] >= now - 10 and all(row["t"] <= now for row in history)
+    assert bench.scada.generation == before + 1
+    assert "Controller restarted: trend history cleared" in bench.messages("system")
+    assert all(a["raised"] <= now for a in bench.scada.frame()["alarms"])
+
+
+def test_a_failed_level_signal_holds_the_level_alarms(bench):
+    bench.scada.command({"type": "fault", "name": "LT101_FAIL", "active": True})
+    frame = bench.run(60)
+    ids = {a["id"] for a in frame["alarms"]}
+    assert "SF-LT101" in ids and not ids & {"LAL-101", "LAH-101"}
+
+
+def test_a_travelling_valve_stays_on_course_when_taken_to_manual(bench):
+    valve = bench.sim.plant.valves["XV401"]
+    bench.scada.command({"type": "mode", "device": "XV401", "auto": False})
+    bench.scada.command({"type": "command", "device": "XV401", "on": False})
+    bench.run(10)
+    bench.scada.command({"type": "mode", "device": "XV401", "auto": True})
+    bench.sim.run(2, dt=0.5)
+    bench.scada.poll()
+    assert 0 < valve.position < 1, "test needs a half open valve"
+    bench.scada.command({"type": "mode", "device": "XV401", "auto": False})
+    bench.run(10)
+    assert valve.is_open
+
+
+def test_dosing_speed_does_not_jump_when_taken_to_manual(bench):
+    before = bench.run(30)["v"]["P301_SPEED"]
+    bench.scada.command({"type": "mode", "device": "P301", "auto": False})
+    after = bench.run(10)["v"]["P301_SPEED"]
+    assert after == pytest.approx(before, abs=0.2)
+
+
+@pytest.mark.parametrize("name,value", [("SP_LT101_STOP", 62), ("SP_LT101_START", 82),
+                                        ("SP_LT201_STOP", 78), ("SP_CL_SETPOINT", 10 ** 400)])
+def test_setpoints_the_controller_would_not_keep_are_refused(bench, name, value):
+    if name == "SP_LT101_START":
+        bench.scada.command({"type": "setpoint", "name": "SP_LT101_STOP", "value": 70})
+        value = 66
+        bench.run(5)
+    before = bench.run(5)["sp"]
+    with pytest.raises(CommandError):
+        bench.scada.command({"type": "setpoint", "name": name, "value": value})
+    assert bench.run(5)["sp"] == before
+
+
+def test_a_refused_backwash_says_why_and_is_not_logged_as_requested(bench):
+    bench.scada.command({"type": "mode", "device": "XV201", "auto": False})
+    bench.run(5)
+    with pytest.raises(CommandError, match="XV-201 is in manual"):
+        bench.scada.command({"type": "backwash"})
+    assert "Backwash requested" not in bench.messages("operator")
+
+
+def test_a_start_the_interlock_would_refuse_is_refused_with_the_reason(bench):
+    bench.scada.command({"type": "mode", "device": "P202", "auto": False})
+    bench.run(5)
+    with pytest.raises(CommandError, match="interlock"):
+        bench.scada.command({"type": "command", "device": "P202", "on": True})
+
+
+def test_a_stuck_valve_raises_an_alarm_outside_a_backwash(bench):
+    bench.scada.command({"type": "fault", "name": "XV202_STUCK", "active": True})
+    bench.scada.command({"type": "mode", "device": "XV202", "auto": False})
+    valve_open = bench.sim.plant.valves["XV202"].is_open
+    bench.run(5)
+    bench.scada.command({"type": "command", "device": "XV202", "on": not valve_open})
+    frame = bench.run(30)
+    assert "YA-XV202" in {a["id"] for a in frame["alarms"]}
+
+
+def test_acknowledging_an_old_occurrence_does_not_acknowledge_the_new_one(bench):
+    def trip(active):
+        bench.scada.command({"type": "fault", "name": "P401_TRIP", "active": active})
+        if not active:
+            bench.scada.command({"type": "reset"})
+        return bench.run(10)
+
+    first = next(a for a in trip(True)["alarms"] if a["id"] == "XA-P401")["occurrence"]
+    trip(False)
+    trip(True)
+    with pytest.raises(CommandError, match="changed"):
+        bench.scada.acknowledge("XA-P401", occurrence=first)
+    row = next(a for a in bench.scada.frame()["alarms"] if a["id"] == "XA-P401")
+    assert row["state"] == A.UNACKED
+
+
+def test_a_value_marked_bad_cannot_raise_a_process_alarm(bench):
+    """A controller may report nonsense along with its failed-signal bit."""
+    def put(name, value):
+        table, address = R.locate(name)
+        bench.sim.store.write(table, address, [R.to_raw(name, value)])
+
+    put("LT101", 0.0)
+    put("LT101_BAD", True)
+    started = bench.scada.poll()["t"]
+    put("TIME_LO", (started + 60) % 65536)
+    put("TIME_HI", (started + 60) // 65536)
+    ids = {a["id"] for a in bench.scada.poll()["alarms"]}
+    assert "SF-LT101" in ids and "LAL-101" not in ids

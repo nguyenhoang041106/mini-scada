@@ -65,6 +65,7 @@ body.stale .mimic-panel, body.stale .readings { opacity: .45; }
 .device { cursor: pointer; }
 .device .shape { fill: var(--off); stroke: var(--on); stroke-width: 2.5; }
 .device.on .shape { fill: var(--on); }
+.device.unknown .shape { fill: none; stroke-dasharray: 2 3; }
 .device.moving .shape { fill: var(--idle); stroke-dasharray: 4 3; }
 .device.fault .shape { fill: #fff; stroke: var(--p1); stroke-width: 4; }
 .device .mark { fill: var(--on); }

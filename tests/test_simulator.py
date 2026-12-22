@@ -128,3 +128,20 @@ def test_same_seed_gives_the_same_history():
     b.run(120)
     assert a.store.read("inputs", 0, a.store.size("inputs")) == \
         b.store.read("inputs", 0, b.store.size("inputs"))
+
+
+def test_a_five_minute_wash_completes_from_the_lowest_level_that_allows_it():
+    from miniscada.plant.plc import backwash_start_level
+
+    sim = PlantSimulator(seed=3, noise=False)
+    table, address = R.locate("SP_BACKWASH_TIME")
+    sim.store.write(table, address, [300])
+    tank = sim.plant.clear_tank
+    tank.volume = tank.capacity * (backwash_start_level(300) + 0.3) / 100
+    sim.run(2)
+    table, address = R.locate("BACKWASH_START")
+    sim.store.write(table, address, [True])
+    for _ in range(900):
+        sim.run(1)
+        assert not sim.plc.backwash_fault, sim.plant.clear_tank.level_pct
+    assert sim.plc.backwash_step == 0 and sim.plc.duty == "P201B"

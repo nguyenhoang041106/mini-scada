@@ -4,6 +4,7 @@ Skipped when Playwright or Google Chrome is not installed.
 """
 
 import functools
+import http.client
 import http.server
 import socket
 import subprocess
@@ -42,29 +43,33 @@ def browser():
         chrome.close()
 
 
-@pytest.fixture
-def app(tmp_path):
+def start_program(tmp_path, module, *arguments):
+    """Run one of the program's entry points and wait for its web page."""
     http_port = free_port()
     process = subprocess.Popen(
-        [sys.executable, "-m", "miniscada", "--speed", "30",
-         "--modbus-port", str(free_port()), "--http-port", str(http_port),
+        [sys.executable, "-m", module, *arguments, "--http-port", str(http_port),
          "--event-log", str(tmp_path / "events.jsonl")],
         cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     url = f"http://127.0.0.1:{http_port}/"
-    try:
-        deadline = time.monotonic() + 15
-        while True:
-            try:
-                urllib.request.urlopen(url + "mode.json", timeout=1).read()
-                break
-            except OSError:
-                if time.monotonic() > deadline or process.poll() is not None:
-                    pytest.fail("the program did not start")
-                time.sleep(0.1)
-        yield url
-    finally:
-        process.terminate()
-        process.wait(timeout=10)
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            urllib.request.urlopen(url + "mode.json", timeout=1).read()
+            return process, url
+        except OSError:
+            if time.monotonic() > deadline or process.poll() is not None:
+                process.kill()
+                pytest.fail("the program did not start")
+            time.sleep(0.1)
+
+
+@pytest.fixture
+def app(tmp_path):
+    process, url = start_program(tmp_path, "miniscada", "--speed", "30",
+                                 "--modbus-port", str(free_port()))
+    yield url
+    process.terminate()
+    process.wait(timeout=10)
 
 
 def open_page(browser, url, viewport):
@@ -248,4 +253,96 @@ def test_the_demo_slider_moves_and_play_restarts_from_the_end(browser, static_si
     sync_api.expect(page.locator("#clock")).not_to_have_text(end)
     sync_api.expect(page.locator("#clock")).to_contain_text("06:1")
     assert page.problems == []
+    page.close()
+
+
+# -- trouble: the server, the controller and the viewer's own hands -----------
+
+def test_losing_the_server_is_shown_plainly(browser, tmp_path):
+    process, url = start_program(tmp_path, "miniscada", "--speed", "30",
+                                 "--modbus-port", str(free_port()))
+    try:
+        page = open_page(browser, url, DESKTOP)
+        process.terminate()
+        process.wait(timeout=10)
+        sync_api.expect(page.locator("#comms")).to_have_text(
+            "Server connection lost: values are old")
+        sync_api.expect(page.locator("body")).to_have_class("stale")
+        page.close()
+    finally:
+        process.kill()
+
+
+def test_a_viewer_turned_away_gets_in_once_there_is_room(browser, app):
+    port = int(app.rsplit(":", 1)[1].strip("/"))
+    held = []
+    for _ in range(16):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        connection.request("GET", "/api/stream")
+        held.append((connection, connection.getresponse()))
+    page = browser.new_page(viewport=DESKTOP)
+    page.goto(app)
+    sync_api.expect(page.locator("#comms")).to_contain_text("retrying")
+    for connection, response in held:
+        response.close()
+        connection.close()
+    sync_api.expect(page.locator("#comms")).to_have_text("Controller connected", timeout=25000)
+    page.close()
+
+
+def test_nothing_is_invented_before_the_controller_answers(browser, tmp_path):
+    process, url = start_program(tmp_path, "miniscada.scada",
+                                 "--plc", f"127.0.0.1:{free_port()}")
+    try:
+        page = browser.new_page(viewport=DESKTOP)
+        page.goto(url)
+        sync_api.expect(page.locator("#comms")).to_have_text("Controller not responding")
+        sync_api.expect(page.locator("#clock")).to_have_text("--:--:--")
+        valve = page.locator("[data-device='XV101']")
+        sync_api.expect(valve).to_have_attribute("aria-label", "XV-101 intake valve: no data")
+        sync_api.expect(page.locator("[data-device] .manual:visible")).to_have_count(0)
+        valve.click()
+        sync_api.expect(page.locator("#faceplate .state")).to_have_text("No data")
+        sync_api.expect(page.locator("#faceplate").get_by_role("button", name="Manual")
+                        ).to_be_disabled()
+        page.close()
+    finally:
+        process.terminate()
+
+
+def test_acknowledging_by_keyboard_keeps_the_keyboard_where_it_was(browser, static_site):
+    page = open_demo(browser, static_site, DESKTOP)
+    page.locator("#play").click()
+    page.locator("#chapter").select_option(label="06:22 Filter pump P-201A trips")
+    page.locator("#play").click()
+    sync_api.expect(page.locator("#banner")).to_contain_text("P-201A filter feed pump fault")
+    page.locator("#play").click()
+    go(page, "alarms")
+    page.locator("#alarm-table button").first.focus()
+    page.keyboard.press("Enter")
+    sync_api.expect(page.locator("#alarm-table")).to_contain_text("active, acknowledged")
+    assert page.evaluate("document.querySelector('#alarm-table').contains(document.activeElement)")
+    page.close()
+
+
+def test_the_banner_ignores_a_click_aimed_at_what_was_there_before(browser, static_site):
+    page = open_demo(browser, static_site, DESKTOP)
+    page.locator("#play").click()
+    page.locator("#chapter").select_option(label="06:22 Filter pump P-201A trips")
+    page.locator("#play").click()
+    # click in the same frame in which the banner appears, then stop the replay
+    page.evaluate("""() => new Promise((done) => {
+        const tick = () => {
+            if (document.getElementById('banner').hidden) return requestAnimationFrame(tick);
+            document.getElementById('banner-ack').click();
+            document.getElementById('play').click();
+            done();
+        };
+        tick();
+    })""")
+    banner = page.locator("#banner")
+    page.wait_for_timeout(900)
+    sync_api.expect(banner).to_contain_text("P-201A filter feed pump fault")
+    page.locator("#banner-ack").click()
+    sync_api.expect(banner).to_be_hidden()      # a deliberate click does work
     page.close()

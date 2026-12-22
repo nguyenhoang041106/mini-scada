@@ -19,8 +19,9 @@ check it.
 served by the program and by any static host.
 
 **Server-sent events for live data, ordinary POST requests for commands.** Data
-flows one way most of the time. A browser reconnects an event stream by itself,
-and the standard library can serve it, which is not true of WebSocket.
+flows one way most of the time, and the standard library can serve it, which is
+not true of WebSocket. A browser reconnects a dropped event stream by itself but
+gives up when the server refuses it, so the page also retries after a refusal.
 
 ## Modbus
 
@@ -29,6 +30,10 @@ data tables. Anything else gets exception 01.
 
 **The server answers any unit id and echoes it.** Over TCP it is one device
 reached directly, not a gateway to a serial line.
+
+**When all places are taken, the connection that has been silent longest is
+closed.** Turning newcomers away would let forgotten connections lock the SCADA
+out of its own plant.
 
 **A bad header closes the connection.** With a wrong protocol id or length there
 is no reliable way to find where the next frame starts.
@@ -45,16 +50,24 @@ before writing, so an operator gets a clear refusal.
 **Interlocks live in the controller and apply in manual too.** The dashboard can
 only ask. Automatic mode decides what is requested; an interlock can still say no.
 
-**Switching to manual keeps the present state** (bumpless transfer), so nothing
-starts or stops just because the mode changed.
+**Switching to manual keeps the present state** (bumpless transfer): the manual
+command, and the dosing speed, are first set to what the device is doing.
+
+**A refused command is forgotten, not stored.** If an interlock or a fault stops
+a manual device, its command is cleared. Otherwise it would start by itself the
+moment the cause went away. The operator is told why a start was refused.
 
 **The duty filter pump alternates after each backwash**, and changes over if the
 duty pump trips.
 
 **Water is reserved for backwashing.** A 16-hour test showed that peak demand
 could drain the clear tank below the level a backwash needs; the filter then
-stayed blocked for good. Distribution now stops at 18 %, above the 15 % a
-backwash needs to start, and the tank and demand curve were resized.
+stayed blocked for good. Distribution now stops at 18 % or higher, and a wash
+starts at 15 % or higher; both levels rise for a longer wash time, so that a
+wash that starts can finish.
+
+**Only one filter pump may run.** If both are asked for, the duty pump is
+preferred, or the one already running keeps going.
 
 **Invented plant, plausible numbers.** Sizes and rates are chosen so that things
 happen within minutes. It is not a design for a real works.
@@ -68,8 +81,14 @@ that noise does not chatter.
 **A failed sensor freezes its process alarms** and raises a signal-failure alarm
 instead, because its value can no longer be trusted.
 
-**All times are plant time**, taken from the controller, so the program behaves
-the same at any simulation speed.
+**All times are plant time**, taken from the controller, so alarm delays and
+logged times mean the same at any simulation speed. The SCADA still polls every
+half second of real time, so at high speeds a very short event can fall between
+two polls. A restarted controller clears the trend history.
+
+**An acknowledgement names the alarm as it was shown** (its id and which
+occurrence). An alarm that changed in the meantime is not silently acknowledged,
+and the banner ignores clicks for 0.6 s after it changes.
 
 **Grey screens, colour for abnormal states** (the ISA-101 idea). Running and
 stopped differ by fill, not by red and green. Alarm priority has a shape and a

@@ -64,17 +64,58 @@ def test_server_drops_bad_frames_and_keeps_serving(server):
         assert client.read_input_registers(0, 1) == [11]
 
 
-def test_connection_limit(store):
+def test_idle_connections_cannot_lock_everyone_else_out(store):
     with ServerThread(store, host="127.0.0.1", port=0, max_clients=2) as server:
-        first = ModbusClient("127.0.0.1", server.port)
-        second = ModbusClient("127.0.0.1", server.port)
-        third = ModbusClient("127.0.0.1", server.port, timeout=1)
-        assert first.read_input_registers(0, 1) == [11]
-        assert second.read_input_registers(0, 1) == [11]
-        with pytest.raises(ModbusError):
-            third.read_input_registers(0, 1)
-        first.close()
-        second.close()
+        silent = [socket.create_connection(("127.0.0.1", server.port), timeout=2)
+                  for _ in range(5)]
+        with ModbusClient("127.0.0.1", server.port, timeout=1) as client:
+            assert client.read_input_registers(0, 1) == [11]
+        silent[0].settimeout(2)
+        assert silent[0].recv(10) == b""        # the oldest one was closed to make room
+        for sock in silent:
+            sock.close()
+
+
+def test_the_connection_in_use_is_not_the_one_closed(store):
+    with ServerThread(store, host="127.0.0.1", port=0, max_clients=2) as server:
+        busy = ModbusClient("127.0.0.1", server.port, timeout=1)
+        assert busy.read_input_registers(0, 1) == [11]
+        idle = socket.create_connection(("127.0.0.1", server.port), timeout=2)
+        time.sleep(0.05)
+        assert busy.read_input_registers(0, 1) == [11]
+        third = socket.create_connection(("127.0.0.1", server.port), timeout=2)
+        assert idle.recv(10) == b""
+        assert busy.read_input_registers(0, 1) == [11] and busy.connected
+        busy.close()
+        idle.close()
+        third.close()
+
+
+def test_a_good_request_is_answered_before_a_bad_one_closes_the_line(server):
+    with socket.create_connection(("127.0.0.1", server.port), timeout=2) as sock:
+        sock.sendall(encode_frame(5, 1, bytes.fromhex("04 00 00 00 01"))
+                     + b"\x00\x06\x00\x01\x00\x06\x01")     # protocol id 1
+        assert sock.recv(100) == bytes.fromhex("00 05 00 00 00 05 01 04 02 00 0b")
+        assert sock.recv(100) == b""
+
+
+def test_client_refuses_a_reply_from_another_unit():
+    import threading
+
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def wrong_unit():
+        conn, _ = listener.accept()
+        conn.recv(100)
+        conn.sendall(encode_frame(1, 9, bytes.fromhex("04 02 00 0b")))
+        time.sleep(0.5)
+        conn.close()
+
+    threading.Thread(target=wrong_unit, daemon=True).start()
+    with ModbusClient("127.0.0.1", listener.getsockname()[1], unit_id=1, timeout=1) as client:
+        with pytest.raises(FrameError):
+            client.read_input_registers(0, 1)
+    listener.close()
 
 
 def test_client_reconnects_after_the_server_restarts(store):

@@ -47,10 +47,12 @@ export const DEVICES = {
 
 export function deviceState(frame, id) {
   const d = frame.d;
+  if (!(`${id}_AUTO` in d)) return { cls: "unknown", text: "No data" };
   if (DEVICES[id].kind === "pump") {
     if (d[`${id}_FAULT`]) return { cls: "fault", text: "Fault" };
     return d[`${id}_RUN`] ? { cls: "on", text: "Running" } : { cls: "off", text: "Stopped" };
   }
+  if (d[`${id}_FAULT`]) return { cls: "fault", text: "Fault" };
   if (d[`${id}_OPEN`]) return { cls: "on", text: "Open" };
   if (d[`${id}_CLOSED`]) return { cls: "off", text: "Closed" };
   return { cls: "moving", text: "Travelling" };

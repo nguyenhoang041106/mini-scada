@@ -7,7 +7,7 @@
 | M3 SCADA server (polling, alarms, events, history, HTTP) | done |
 | M4 Operator dashboard | done |
 | M5 Recorded demo mode | done |
-| M6 Docs, browser checks, independent review | not started |
+| M6 Docs, browser checks, independent review | done |
 | M7 Improvements | not started |
 
 ## M1
@@ -27,7 +27,7 @@
   clear tank below the level a backwash needs, so the filter never recovered.
 
 ## M3
-- Polls the plant over Modbus only; 23 alarms with acknowledgement (ISA-18.2
+- Polls the plant over Modbus only; alarms with acknowledgement (ISA-18.2
   states), event log (also written to a JSON lines file), trend history.
 - HTTP server with a live event stream, host and origin checks, size limits.
 
@@ -40,9 +40,28 @@
   pushed off a phone screen when the alarm badge showed.
 
 ## M5
-- `python -m tools.record_demo` records 2.9 plant hours with seven incidents
-  from the real program (same plant, Modbus server and client, SCADA core).
+- `python -m tools.record_demo` records 2.9 plant hours with six incidents
+  and one setpoint change from the real program (same plant, Modbus server and client, SCADA core).
 - The demo is `web/` served as plain files; a test re-records the run and
   compares it with the committed file.
 - GitHub Actions workflows for tests and for publishing `web/` are written but
   have never run, because nothing has been pushed.
+
+## M6
+- Documentation, generated register map, screenshots at both widths.
+- A separate reviewer that had not seen the work being built looked for faults.
+  Fixed, each with a test: two filter pumps in manual cycling each other; trends
+  frozen after a controller restart; long washes aborting; idle Modbus
+  connections locking out the SCADA; manual transfer and refused commands not
+  behaving as described; a stuck valve raising no alarm; acknowledgement races;
+  missing request timeout and cross-site stream check; a turned-away viewer never
+  retrying; values shown before any had been read.
+- The alarm list now has 29 alarms.
+
+## Known limits
+- The SCADA holds its lock while it waits for the controller, so the web page can
+  stall for about 2 s if the controller stops answering.
+- Browsers allow about six connections to one server, so more than about six tabs
+  on one machine will stall.
+- Only one of the level and quality sensors, LT-101, can be made to fail in the
+  simulator.

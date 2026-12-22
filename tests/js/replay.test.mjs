@@ -51,7 +51,7 @@ test("events and history never run ahead of the playback position", () => {
 test("a viewer can acknowledge, and rewinding undoes what had not happened yet", () => {
   const replay = new Replay(recording);
   replay.seek(1);
-  replay.acknowledge("AAL");
+  replay.acknowledge("AAL", 1);
   assert.equal(replay.view().frame.alarms[0].state, "acked");
   assert.match(replay.view().events.at(-1).message, /Acknowledged/);
   replay.seek(0);
@@ -71,4 +71,23 @@ test("stepping stops at the last frame and seeking is clamped", () => {
   assert.equal(replay.index, 2, "25 plant seconds later");
   replay.advance(5);
   assert.equal(replay.index, 3, "left-over time is kept");
+});
+
+test("acknowledging again after rewinding does not log it twice", () => {
+  const replay = new Replay(recording);
+  replay.seek(1);
+  replay.acknowledge("AAL", 1);
+  replay.seek(1);
+  replay.seek(0);
+  replay.seek(1);
+  replay.acknowledge("AAL", 1);
+  const logged = replay.view().events.filter((e) => /Acknowledged/.test(e.message));
+  assert.equal(logged.length, 1);
+});
+
+test("acknowledging an occurrence that is not showing does nothing", () => {
+  const replay = new Replay(recording);
+  replay.seek(3);
+  replay.acknowledge("AAL", 1);
+  assert.equal(replay.view().frame.alarms[0].state, "unacked");
 });

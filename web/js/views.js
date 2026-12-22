@@ -21,6 +21,15 @@ export function chip(alarm) {
 
 export function renderAlarms(list, alarms, acknowledge, limit) {
   once(list, JSON.stringify(alarms.map((a) => [a.id, a.state, a.occurrence])), () => {
+    // Rebuilding the list must not throw a keyboard user back to the top.
+    const buttons = [...list.querySelectorAll("button")];
+    const focused = buttons.indexOf(document.activeElement);
+    queueMicrotask(() => {
+      if (focused < 0) return;
+      const now = list.querySelectorAll("button");
+      if (now.length) now[Math.min(focused, now.length - 1)].focus();
+      else { list.tabIndex = -1; list.focus(); }
+    });
     if (!alarms.length) {
       list.replaceChildren(el("li", { class: "empty", text: "No alarms." }));
       return;
@@ -31,7 +40,7 @@ export function renderAlarms(list, alarms, acknowledge, limit) {
         el("span", { class: "title", text: alarm.message }),
         el("span", { class: "meta", text: `${clock(alarm.raised)} · ${alarm.id} · ${STATE_TEXT[alarm.state]}` })),
       alarm.state === "acked" ? ""
-        : el("button", { type: "button", onclick: () => acknowledge(alarm.id), text: "Ack",
+        : el("button", { type: "button", onclick: () => acknowledge([alarm]), text: "Ack",
           "aria-label": `Acknowledge ${alarm.message}` })));
     if (alarms.length > rows.length) {
       rows.push(el("li", {}, el("a", { href: "#alarms", text: `${alarms.length - rows.length} more…` })));
@@ -136,7 +145,9 @@ export class Faceplate {
     if (!id || !frame?.d) return;
     const info = DEVICES[id];
     const state = deviceState(frame, id);
+    const known = `${id}_AUTO` in frame.d;
     const auto = Boolean(frame.d[`${id}_AUTO`]);
+    enabled = enabled && known;
     const blocked = info.inhibit && frame.d[info.inhibit];
     const alarms = frame.alarms.filter((a) => a.tag.startsWith(`${id}_`));
     once(this.dialog, JSON.stringify([id, state.text, auto, blocked, enabled, alarms.map((a) => a.state)]), () => {
@@ -148,17 +159,19 @@ export class Faceplate {
       this.dialog.replaceChildren(
         el("header", {}, el("h3", { id: "faceplate-title", text: info.name }),
           el("button", { type: "button", "data-key": "close", onclick: () => this.dialog.close(), text: "Close" })),
-        el("p", { class: "state", text: `${state.text} · ${auto ? "Automatic" : "Manual"}` }),
+        el("p", { class: "state",
+          text: known ? `${state.text} · ${auto ? "Automatic" : "Manual"}` : state.text }),
         el("div", { class: "row", role: "group", "aria-label": "Mode" },
-          button("auto", "Auto", auto, false, { type: "mode", device: id, auto: true }),
-          button("manual", "Manual", !auto, false, { type: "mode", device: id, auto: false })),
+          button("auto", "Auto", known ? auto : null, false, { type: "mode", device: id, auto: true }),
+          button("manual", "Manual", known ? !auto : null, false, { type: "mode", device: id, auto: false })),
         el("div", { class: "row", role: "group", "aria-label": "Command" },
           button("on", valve ? "Open" : "Start", null, auto, { type: "command", device: id, on: true }),
           button("off", valve ? "Close" : "Stop", null, auto, { type: "command", device: id, on: false })),
         ...(blocked ? [el("p", { class: "note", text: `Blocked by an interlock. It needs ${info.needs}` })]
           : info.needs ? [el("p", { class: "hint", text: `Interlock: needs ${info.needs}` })] : []),
         ...alarms.map((a) => el("p", {}, chip(a), ` ${a.message} (${STATE_TEXT[a.state]})`)),
-        ...(enabled ? [] : [el("p", { class: "hint", text: "Controls are off in the recorded demo." })]));
+        ...(enabled || !known ? []
+          : [el("p", { class: "hint", text: "Controls are off in the recorded demo." })]));
       if (focused) this.dialog.querySelector(`[data-key="${focused}"]:not(:disabled)`)?.focus();
     });
   }

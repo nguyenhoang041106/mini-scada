@@ -78,8 +78,11 @@ and writes the outputs.
   does not switch on and off around a single level.
 - **Interlocks**: conditions that must hold before something may run. A pump
   needs its valve open and water to pump. These apply in manual mode too.
+- **Faults**: a pump that trips, or a valve that does not arrive within 15
+  seconds, raises an alarm.
 - **Sequence**: the backwash is a list of steps. Each waits for proof (the valve
-  reports closed) and gives up after 20 seconds.
+  reports closed) and gives up after 20 seconds, or after 5 if the wash pump
+  never starts.
 - **Dosing**: chlorine is added in proportion to the flow, then trimmed by a PI
   controller that watches the measured residual.
 
@@ -116,11 +119,12 @@ the clock itself and follows a script of incidents. It saves one snapshot every
 **What is SCADA, and how does it differ from a PLC?**
 The PLC controls the process and must work even with no screen attached. SCADA
 supervises: it collects data, shows it, alarms, records and passes on operator
-commands. Stop the dashboard here and the controller carries on.
+commands. Run the two programs separately and stop the SCADA: the controller
+carries on.
 
 **Why is there a length field in Modbus TCP but not a checksum?**
 TCP is a byte stream with no message boundaries, so the length says where a
-frame ends. TCP already detects corrupted data. Modbus RTU, on serial lines,
+frame ends. TCP has its own checksum, which catches most corrupted data. Modbus RTU, on serial lines,
 has a CRC and uses silent gaps to separate frames; this project does not
 implement RTU.
 
@@ -138,7 +142,7 @@ wrong or bypassed; the controller has the final say.
 
 **What is bumpless transfer?**
 On changing from automatic to manual the manual command is first set to the
-present state, so nothing jumps.
+present state (for the dosing pump, its speed too), so nothing jumps.
 
 **Why do alarms need a deadband and a delay?**
 A noisy value near the limit would raise and clear many times a second. The
@@ -155,6 +159,11 @@ Peak demand drained the clear tank below the level needed to backwash, so the
 clogged filter could never be washed and the plant never recovered. A long
 scenario test found it; reserving water for the backwash fixed it.
 
+**What did a review find that your tests had missed?**
+Cases where two things happen together: both filter pumps asked for by hand
+switched each other on and off, the trends froze after the controller
+restarted, and idle connections could lock the SCADA out. Each now has a test.
+
 **How do you know your Modbus is correct?**
 It agrees with implementations written by other people, and a deliberate bug
-(reversing the bit order) made nine tests fail.
+(reversing the bit order) made several tests fail.

@@ -67,15 +67,19 @@ export class Replay {
     return this.index !== start;
   }
 
-  /** Acknowledge one alarm, or every alarm when no id is given. */
-  acknowledge(id) {
+  /** Acknowledge one alarm as it was shown, or every alarm when no id is given. */
+  acknowledge(id, occurrence) {
     const now = this.recording.frames[this.index].t;
     for (const alarm of this.view().frame.alarms) {
       if (id && alarm.id !== id) continue;
+      if (occurrence !== undefined && alarm.occurrence !== occurrence) continue;
       if (alarm.state !== "unacked" && alarm.state !== NORMAL_GONE) continue;
-      this.acks.set(`${alarm.id}#${alarm.occurrence}`, now);
+      const key = `${alarm.id}#${alarm.occurrence}`;
+      this.acks.set(key, now);
+      // after rewinding, the earlier entry for this alarm is replaced
+      this.localEvents = this.localEvents.filter((event) => event.id !== `local-${key}`);
       this.localEvents.push({
-        id: `local-${this.localEvents.length + 1}`, t: now, kind: "operator",
+        id: `local-${key}`, t: now, kind: "operator",
         priority: alarm.priority, message: `Acknowledged (in this browser): ${alarm.message}`,
       });
     }

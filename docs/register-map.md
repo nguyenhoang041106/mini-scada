@@ -86,6 +86,37 @@ Read only, function 02.
 | 32 | `P202_INHIBIT` | a requested start is blocked by an interlock |
 | 33 | `P301_INHIBIT` | a requested start is blocked by an interlock |
 | 34 | `P401_INHIBIT` | a requested start is blocked by an interlock |
+| 35 | `P101_OUT` | controller is commanding it on or open |
+| 36 | `P201A_OUT` | controller is commanding it on or open |
+| 37 | `P201B_OUT` | controller is commanding it on or open |
+| 38 | `P202_OUT` | controller is commanding it on or open |
+| 39 | `P301_OUT` | controller is commanding it on or open |
+| 40 | `P401_OUT` | controller is commanding it on or open |
+| 41 | `XV101_OUT` | controller is commanding it on or open |
+| 42 | `XV201_OUT` | controller is commanding it on or open |
+| 43 | `XV202_OUT` | controller is commanding it on or open |
+| 44 | `XV203_OUT` | controller is commanding it on or open |
+| 45 | `XV204_OUT` | controller is commanding it on or open |
+| 46 | `XV401_OUT` | controller is commanding it on or open |
+| 47 | `P101_PERMIT` | a start or open would be accepted now |
+| 48 | `P201A_PERMIT` | a start or open would be accepted now |
+| 49 | `P201B_PERMIT` | a start or open would be accepted now |
+| 50 | `P202_PERMIT` | a start or open would be accepted now |
+| 51 | `P301_PERMIT` | a start or open would be accepted now |
+| 52 | `P401_PERMIT` | a start or open would be accepted now |
+| 53 | `XV101_PERMIT` | a start or open would be accepted now |
+| 54 | `XV201_PERMIT` | a start or open would be accepted now |
+| 55 | `XV202_PERMIT` | a start or open would be accepted now |
+| 56 | `XV203_PERMIT` | a start or open would be accepted now |
+| 57 | `XV204_PERMIT` | a start or open would be accepted now |
+| 58 | `XV401_PERMIT` | a start or open would be accepted now |
+| 59 | `XV101_FAULT` | did not reach its commanded position |
+| 60 | `XV201_FAULT` | did not reach its commanded position |
+| 61 | `XV202_FAULT` | did not reach its commanded position |
+| 62 | `XV203_FAULT` | did not reach its commanded position |
+| 63 | `XV204_FAULT` | did not reach its commanded position |
+| 64 | `XV401_FAULT` | did not reach its commanded position |
+| 65 | `BACKWASH_READY` | a backwash would start if requested |
 
 ## Input registers
 

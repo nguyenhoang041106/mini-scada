@@ -139,7 +139,10 @@ export class Mimic {
         svg("path", { d: "M-15 -11 L15 11 V-11 L-15 11 Z", class: "shape" }, symbol);
       }
       label(group, x + dx, y + dy, id.replace(/^([A-Z]+)/, "$1-"), "name");
+      group.setAttribute("class", "device unknown");
+      group.setAttribute("aria-label", `${DEVICES[id].name}: no data`);
       const manual = svg("g", { class: "manual" }, group);
+      manual.style.display = "none";
       svg("rect", { x: x + 11, y: y + 6, width: 16, height: 15, rx: 2 }, manual);
       label(manual, x + 19, y + 18, "M");
       const open = () => this.onSelect(id);

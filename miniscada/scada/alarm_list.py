@@ -4,6 +4,7 @@ Priorities: 1 = act now (safety of supply or water quality), 2 = act soon,
 3 = for information. Delays are in plant seconds.
 """
 
+from ..plant.physics import VALVES
 from .alarms import Definition as D
 
 DEFINITIONS = [
@@ -23,6 +24,8 @@ DEFINITIONS = [
     D("XA-P202", "P202_FAULT", "on", 0, 0, 0, 2, "P-202 backwash pump fault"),
     D("XA-P301", "P301_FAULT", "on", 0, 0, 0, 1, "P-301 chlorine dosing pump fault"),
     D("XA-P401", "P401_FAULT", "on", 0, 0, 0, 1, "P-401 distribution pump fault"),
+    *(D(f"YA-{v}", f"{v}_FAULT", "on", 0, 0, 0, 2,
+        f"{v[:2]}-{v[2:]} did not reach its commanded position") for v in VALVES),
     D("XS-P401", "P401_RUN", "off", 0, 0, 30, 1, "No water supply: P-401 is stopped"),
     D("YA-BW", "BACKWASH_FAULT", "on", 0, 0, 0, 2, "Backwash sequence aborted"),
     D("SF-LT101", "LT101_BAD", "on", 0, 0, 0, 1, "LT-101 level signal failed"),

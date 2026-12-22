@@ -1,13 +1,12 @@
 """Poll the controller, evaluate alarms, keep history and pass on commands."""
 
-import math
 import threading
 from collections import deque
 
 from ..modbus.errors import ModbusError
 from ..plant import registers as R
 from ..plant.physics import FAULTS, PUMPS, VALVES
-from ..plant.plc import SETPOINT_LIMITS
+from ..plant.plc import BACKWASH_DEVICES, SETPOINT_LIMITS
 from .alarm_list import DEFINITIONS
 from .alarms import AlarmEngine
 from .events import EventLog
@@ -41,6 +40,7 @@ class Scada:
         self.log = EventLog(path=log_path)
         self._history = deque(maxlen=HISTORY_ROWS)
         self._lock = threading.RLock()
+        self.generation = 0             # goes up when the history is thrown away
         self._values = {}               # last good poll: analogs
         self._bits = {}                 # last good poll: coils and discrete inputs
         self._setpoints = {}
@@ -79,6 +79,13 @@ class Scada:
             if self._comms is False:
                 self.log.add(now, "system", "Communication restored")
             self._comms = True
+
+            if not first and now < self._time:
+                self.generation += 1
+                self._history.clear()
+                self.alarms.restart(now)
+                self._heartbeat = None
+                self.log.add(now, "system", "Controller restarted: trend history cleared")
 
             heartbeat = inputs["HEARTBEAT"]
             self._frozen_polls = self._frozen_polls + 1 if heartbeat == self._heartbeat else 0
@@ -152,15 +159,32 @@ class Scada:
             return self.log.since(after)
 
     # -- operator actions ---------------------------------------------------------
-    def acknowledge(self, alarm_id=None):
+    def acknowledge(self, alarm_id=None, occurrence=None):
+        """Acknowledge one alarm, or all. With an occurrence, only that one."""
         with self._lock:
             if alarm_id is None:
                 self._apply(self.alarms.acknowledge_all(self._time))
-                return
-            try:
+            elif occurrence is None:
+                self._check_alarm(alarm_id)
                 self._apply(self.alarms.acknowledge(alarm_id, self._time))
-            except (KeyError, TypeError):
-                raise CommandError(f"unknown alarm {alarm_id!r}") from None
+            else:
+                self.acknowledge_shown([(alarm_id, occurrence)])
+
+    def _check_alarm(self, alarm_id):
+        try:
+            return self.alarms.occurrence(alarm_id)
+        except (KeyError, TypeError):
+            raise CommandError(f"unknown alarm {alarm_id!r}") from None
+
+    def acknowledge_shown(self, shown):
+        """Acknowledge what an operator actually saw: (id, occurrence) pairs."""
+        with self._lock:
+            current = [self._check_alarm(alarm_id) == seen for alarm_id, seen in shown]
+            for (alarm_id, _), same in zip(shown, current):
+                if same:
+                    self._apply(self.alarms.acknowledge(alarm_id, self._time))
+            if not all(current):
+                raise CommandError("an alarm has changed since it was shown; check the list")
 
     def command(self, request):
         """Validate an operator request and turn it into Modbus writes."""
@@ -170,7 +194,7 @@ class Scada:
             "mode": self._set_mode,
             "command": self._set_command,
             "setpoint": self._set_setpoint,
-            "backwash": lambda r: self._pulse("BACKWASH_START", "Backwash requested"),
+            "backwash": self._start_backwash,
             "reset": lambda r: self._pulse("FAULT_RESET", "Fault reset requested"),
             "fault": self._set_fault,
         }.get(request.get("type") if isinstance(request.get("type"), str) else None)
@@ -207,10 +231,14 @@ class Scada:
         if auto:
             self.client.write_coil(address, True)
         else:
-            # Bumpless transfer: the manual command starts at the present state.
+            # Bumpless transfer: the manual command starts at what the
+            # controller is commanding now, and dosing at its present speed.
+            if device == "P301":
+                speed = self._read_table("inputs", self.client.read_input_registers)["P301_SPEED"]
+                _, dose = R.locate("SP_DOSE_MANUAL")
+                self.client.write_register(dose, R.to_raw("SP_DOSE_MANUAL", speed))
             fresh = self._read_table("discrete_inputs", self.client.read_discrete_inputs)
-            present = fresh[f"{device}_OPEN" if device in VALVES else f"{device}_RUN"]
-            self.client.write_coils(address, [False, present])
+            self.client.write_coils(address, [False, fresh[f"{device}_OUT"]])
         self._log_operator(f"{R.label(device)} set to {'AUTO' if auto else 'MANUAL'}")
 
     def _set_command(self, request):
@@ -218,6 +246,10 @@ class Scada:
         _, address = R.locate(f"{device}_AUTO")
         if self.client.read_coils(address, 1)[0]:
             raise CommandError(f"{R.label(device)} is in automatic; switch it to manual first")
+        if on:
+            bits = self._read_table("discrete_inputs", self.client.read_discrete_inputs)
+            if not bits[f"{device}_PERMIT"]:
+                raise CommandError(f"{R.label(device)} is blocked by an interlock or a fault")
         self.client.write_coil(address + 1, on)
         words = ("OPEN", "CLOSE") if device in VALVES else ("RUN", "STOP")
         self._log_operator(f"{R.label(device)} command: {words[0] if on else words[1]}")
@@ -228,12 +260,33 @@ class Scada:
             raise CommandError(f"unknown setpoint {name!r}")
         _, low, high = SETPOINT_LIMITS[name[3:]]
         if isinstance(value, bool) or not isinstance(value, (int, float)) \
-                or not math.isfinite(value) or not low <= value <= high:
+                or not low <= value <= high:          # also refuses NaN and infinity
             raise CommandError(f"{name} must be a number from {low:g} to {high:g}")
+        tank, _, end = name[3:].partition("_")
+        if tank in ("LT101", "LT201"):
+            present = self._read_table("holding", self.client.read_holding_registers)
+            if end == "START" and value > present[f"SP_{tank}_STOP"] - 5:
+                raise CommandError("the start level must be at least 5 % below the stop level")
+            if end == "STOP" and value < present[f"SP_{tank}_START"] + 5:
+                raise CommandError("the stop level must be at least 5 % above the start level")
         _, address = R.locate(name)
         self.client.write_register(address, R.to_raw(name, value))
         _, unit, title, _ = R.SETPOINT_INFO[name[3:]]
         self._log_operator(f"{title}: changed to {value:g} {unit}")
+
+    def _start_backwash(self, request):
+        bits = self._read_table("discrete_inputs", self.client.read_discrete_inputs)
+        if bits["BACKWASH_ACTIVE"]:
+            raise CommandError("a backwash is already running")
+        if bits["BACKWASH_FAULT"]:
+            raise CommandError("the last backwash was aborted: reset faults first")
+        if not bits["BACKWASH_READY"]:
+            coils = self._read_table("coils", self.client.read_coils)
+            manual = [R.label(d) for d in BACKWASH_DEVICES if not coils[f"{d}_AUTO"]]
+            if manual:
+                raise CommandError(f"{', '.join(manual)} is in manual; a backwash needs automatic")
+            raise CommandError("not enough water in T-201 for a wash of this length")
+        self._pulse("BACKWASH_START", "Backwash requested")
 
     def _pulse(self, coil, message):
         _, address = R.locate(coil)

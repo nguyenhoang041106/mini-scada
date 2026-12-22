@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import socket
 
 import pytest
 
@@ -107,10 +108,73 @@ def test_command_reaches_the_controller(app):
 
 
 def test_acknowledge(app):
-    response, _ = post(app, "/api/ack", {})
+    response, _ = post(app, "/api/ack", {"alarms": []})
     assert response.status == 200
-    response, data = post(app, "/api/ack", {"id": "NOPE"})
+    response, data = post(app, "/api/ack", {"alarms": [{"id": "NOPE", "occurrence": 1}]})
     assert response.status == 400 and b"unknown alarm" in data
+
+
+@pytest.mark.parametrize("payload", [{}, {"id": None}, {"idd": "COMMS"}, {"alarms": "all"},
+                                     {"alarms": [{"id": "COMMS"}]}, {"alarms": [None]}])
+def test_a_vague_acknowledge_request_is_refused(app, payload):
+    response, _ = post(app, "/api/ack", payload)
+    assert response.status == 400
+
+
+def raw(app, data, timeout=5):
+    with socket.create_connection(("127.0.0.1", app[0].port), timeout=timeout) as sock:
+        sock.sendall(data)
+        return sock.recv(200)
+
+
+@pytest.mark.parametrize("request_bytes", [
+    b"GET http://[ HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    b"POST /api/ack HTTP/1.1\r\nHost: localhost\r\nOrigin: http://[\r\n"
+    b"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+])
+def test_malformed_addresses_get_an_answer(app, request_bytes):
+    assert raw(app, request_bytes).startswith(b"HTTP/1.")
+
+
+@pytest.mark.parametrize("headers", [{"Sec-Fetch-Site": "cross-site"},
+                                     {"Origin": "http://evil.example"}])
+def test_another_site_cannot_occupy_a_stream(app, headers):
+    server, _ = app
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    connection.request("GET", "/api/stream", headers=headers)
+    assert connection.getresponse().status == 403
+    connection.close()
+
+
+def test_a_request_that_never_finishes_is_dropped(app):
+    server = WebServer(app[0].scada, app[0].web_dir, port=0, request_timeout=0.5)
+    server.start()
+    try:
+        head = (b"POST /api/ack HTTP/1.1\r\nHost: localhost\r\n"
+                b"Content-Type: application/json\r\nContent-Length: 10\r\n\r\n")
+        with socket.create_connection(("127.0.0.1", server.port), timeout=4) as sock:
+            sock.sendall(head)
+            sock.recv(100)                      # returns once the server gives up
+    finally:
+        server.stop()
+
+
+def test_streams_start_over_when_the_history_does(app):
+    server, _ = app
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    connection.request("GET", "/api/stream")
+    stream = connection.getresponse()
+
+    def message():
+        while True:
+            line = stream.readline()
+            if line.startswith(b"data: "):
+                return json.loads(line[6:])
+
+    assert message()["reset"] is True
+    server.scada.generation += 1               # as after a controller restart
+    assert any(message()["reset"] for _ in range(5))
+    connection.close()
 
 
 @pytest.mark.parametrize("payload,headers,status", [

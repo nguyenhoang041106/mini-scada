@@ -25,7 +25,7 @@ class ModbusServer:
         self.port = port
         self.max_clients = max_clients
         self._server = None
-        self._clients = set()
+        self._clients = {}                # writer -> when it last sent something
 
     async def start(self):
         self._server = await asyncio.start_server(self._serve, self.host, self.port)
@@ -41,24 +41,31 @@ class ModbusServer:
         self._server = None
 
     async def _serve(self, reader, writer):
+        loop = asyncio.get_running_loop()
         if len(self._clients) >= self.max_clients:
-            writer.close()
-            return
-        self._clients.add(writer)
+            # Make room by closing the one that has been silent longest, so that
+            # forgotten connections cannot keep the SCADA out.
+            idle = min(self._clients, key=self._clients.get)
+            del self._clients[idle]
+            idle.close()
+        self._clients[writer] = loop.time()
         decoder = FrameDecoder()
         try:
             while data := await reader.read(1024):
+                if writer in self._clients:
+                    self._clients[writer] = loop.time()
                 for frame in decoder.feed(data):
                     response = handle_request(frame.pdu, self.store)
                     writer.write(encode_frame(frame.transaction_id, frame.unit_id, response))
                 await writer.drain()
+                decoder.feed(b"")          # raises if a bad header followed
         except FrameError as error:
             # After a bad header the stream cannot be resynchronised.
             log.warning("closing connection: %s", error)
         except (ConnectionError, OSError):
             pass
         finally:
-            self._clients.discard(writer)
+            self._clients.pop(writer, None)
             writer.close()
 
 
