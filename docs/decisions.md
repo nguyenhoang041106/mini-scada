@@ -86,6 +86,10 @@ logged times mean the same at any simulation speed. The SCADA still polls every
 half second of real time, so at high speeds a very short event can fall between
 two polls. A restarted controller clears the trend history.
 
+**The screen never waits for the controller.** One lock takes turns on the
+Modbus connection and another guards the SCADA's state, so a slow or silent
+controller delays polls and commands but not the display or acknowledgements.
+
 **An acknowledgement names the alarm as it was shown** (its id and which
 occurrence). An alarm that changed in the meantime is not silently acknowledged,
 and the banner ignores clicks for 0.6 s after it changes.

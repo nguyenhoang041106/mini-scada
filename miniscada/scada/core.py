@@ -32,13 +32,16 @@ def clock(seconds):
 
 
 class Scada:
-    """Thread safe: one lock covers the Modbus connection and all state."""
+    """Thread safe. One lock takes turns on the Modbus connection; a second
+    guards the state and is never held while waiting for the network, so the
+    screen stays usable when the controller is slow or silent."""
 
     def __init__(self, client, log_path=None):
         self.client = client
         self.alarms = AlarmEngine(DEFINITIONS)
         self.log = EventLog(path=log_path)
         self._history = deque(maxlen=HISTORY_ROWS)
+        self._io = threading.Lock()     # taken before _lock, never after it
         self._lock = threading.RLock()
         self.generation = 0             # goes up when the history is thrown away
         self._values = {}               # last good poll: analogs
@@ -64,53 +67,61 @@ class Scada:
                 self._read_table("holding", client.read_holding_registers))
 
     def poll(self):
-        with self._lock:
+        with self._io:
             try:
-                inputs, discrete, coils, holding = self._read_controller()
+                reading = self._read_controller()
             except ModbusError as error:
-                if self._comms is not False:
-                    self.log.add(self._time, "system", f"Communication lost: {error}", 1)
-                self._comms = False
-                self._apply(self.alarms.update({"COMMS_LOST": True}, self._time))
-                return self.frame()
+                reading = error
+            with self._lock:
+                return self._take_in(reading)
 
-            now = int(inputs["TIME_HI"]) * 65536 + int(inputs["TIME_LO"])
-            first = not self._bits
-            if self._comms is False:
-                self.log.add(now, "system", "Communication restored")
-            self._comms = True
-
-            if not first and now < self._time:
-                self.generation += 1
-                self._history.clear()
-                self.alarms.restart(now)
-                self._heartbeat = None
-                self.log.add(now, "system", "Controller restarted: trend history cleared")
-
-            heartbeat = inputs["HEARTBEAT"]
-            self._frozen_polls = self._frozen_polls + 1 if heartbeat == self._heartbeat else 0
-            self._heartbeat = heartbeat
-
-            bits = {name: int(value) for name, value in {**discrete, **coils}.items()}
-            if not first:
-                self._log_changes(bits, inputs, now)
-            else:
-                self.log.add(now, "system", "Connected to the controller")
-            self._time = now
-            self._step = int(inputs["BACKWASH_STEP"])
-            self._duty = int(inputs["DUTY"])
-            self._bits = bits
-            self._setpoints = holding
-            self._values = {tag: inputs[tag] for tag in ANALOGS}
-
-            values = {**self._values, **bits, "COMMS_LOST": False,
-                      "PLC_STALLED": self._frozen_polls >= STALL_POLLS}
-            bad = {tag for tag in BAD_QUALITY_BITS if bits[f"{tag}_BAD"]}
-            self._apply(self.alarms.update(values, now, bad))
-
-            if not self._history or now - self._history[-1]["t"] >= HISTORY_PERIOD_S:
-                self._history.append({"t": now, **self._values})
+    def _take_in(self, reading):
+        """Fold one poll (the four tables, or why it failed) into the state."""
+        if isinstance(reading, ModbusError):
+            if self._comms is not False:
+                self.log.add(self._time, "system", f"Communication lost: {reading}", 1)
+            self._comms = False
+            self._apply(self.alarms.update({"COMMS_LOST": True}, self._time))
             return self.frame()
+        inputs, discrete, coils, holding = reading
+
+        now = int(inputs["TIME_HI"]) * 65536 + int(inputs["TIME_LO"])
+        first = not self._bits
+        if self._comms is False:
+            self.log.add(now, "system", "Communication restored")
+        self._comms = True
+
+        if not first and now < self._time:
+            self.generation += 1
+            self._history.clear()
+            self.alarms.restart(now)
+            self._heartbeat = None
+            self.log.add(now, "system", "Controller restarted: trend history cleared")
+
+        heartbeat = inputs["HEARTBEAT"]
+        self._frozen_polls = self._frozen_polls + 1 if heartbeat == self._heartbeat else 0
+        self._heartbeat = heartbeat
+
+        bits = {name: int(value) for name, value in {**discrete, **coils}.items()}
+        if not first:
+            self._log_changes(bits, inputs, now)
+        else:
+            self.log.add(now, "system", "Connected to the controller")
+        self._time = now
+        self._step = int(inputs["BACKWASH_STEP"])
+        self._duty = int(inputs["DUTY"])
+        self._bits = bits
+        self._setpoints = holding
+        self._values = {tag: inputs[tag] for tag in ANALOGS}
+
+        values = {**self._values, **bits, "COMMS_LOST": False,
+                  "PLC_STALLED": self._frozen_polls >= STALL_POLLS}
+        bad = {tag for tag in BAD_QUALITY_BITS if bits[f"{tag}_BAD"]}
+        self._apply(self.alarms.update(values, now, bad))
+
+        if not self._history or now - self._history[-1]["t"] >= HISTORY_PERIOD_S:
+            self._history.append({"t": now, **self._values})
+        return self.frame()
 
     def _log_changes(self, bits, inputs, now):
         for device in PUMPS:
@@ -200,7 +211,7 @@ class Scada:
         }.get(request.get("type") if isinstance(request.get("type"), str) else None)
         if handler is None:
             raise CommandError("unknown command type")
-        with self._lock:
+        with self._io:
             if not self._comms:
                 raise CommandError("no communication with the controller")
             try:
@@ -223,7 +234,8 @@ class Scada:
         return value
 
     def _log_operator(self, message):
-        self.log.add(self._time, "operator", message)
+        with self._lock:
+            self.log.add(self._time, "operator", message)
 
     def _set_mode(self, request):
         device, auto = self._device(request), self._boolean(request, "auto")

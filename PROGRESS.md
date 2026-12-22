@@ -8,7 +8,7 @@
 | M4 Operator dashboard | done |
 | M5 Recorded demo mode | done |
 | M6 Docs, browser checks, independent review | done |
-| M7 Improvements | not started |
+| M7 Improvements | done |
 
 ## M1
 - Own PDU codec, MBAP framing, asyncio server, blocking client.
@@ -58,9 +58,12 @@
   retrying; values shown before any had been read.
 - The alarm list now has 29 alarms.
 
+## M7
+- The web page no longer stalls when the controller stops answering.
+- Line endings pinned and test files read with an explicit encoding, with
+  Windows in mind. Nothing has been run on Windows.
+
 ## Known limits
-- The SCADA holds its lock while it waits for the controller, so the web page can
-  stall for about 2 s if the controller stops answering.
 - Browsers allow about six connections to one server, so more than about six tabs
   on one machine will stall.
 - Only one of the level and quality sensors, LT-101, can be made to fail in the

@@ -16,11 +16,11 @@ from miniscada.scada.web import WebServer
 @pytest.fixture(scope="module")
 def app(tmp_path_factory):
     web = tmp_path_factory.mktemp("site")
-    (web / "index.html").write_text("<!doctype html><title>test page</title>")
+    (web / "index.html").write_text("<!doctype html><title>test page</title>", encoding="utf-8")
     (web / "js").mkdir()
-    (web / "js" / "app.js").write_text("export {};")
-    (web.parent / "secret.txt").write_text("secret")
-    (web / "notes.txt").write_text("not a served type")
+    (web / "js" / "app.js").write_text("export {};", encoding="utf-8")
+    (web.parent / "secret.txt").write_text("secret", encoding="utf-8")
+    (web / "notes.txt").write_text("not a served type", encoding="utf-8")
     sim = PlantSimulator(seed=1)
     sim.run(30)
     with ServerThread(sim.store, host="127.0.0.1", port=0) as modbus:

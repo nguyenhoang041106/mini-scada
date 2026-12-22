@@ -1,6 +1,9 @@
 """The SCADA core talking to a real Modbus server in front of the simulator."""
 
 import json
+import socket
+import threading
+import time
 
 import pytest
 
@@ -144,7 +147,7 @@ def test_events_are_appended_to_a_file(tmp_path):
     try:
         bench.run(10)
         bench.scada.command({"type": "backwash"})
-        lines = (tmp_path / "events.jsonl").read_text().splitlines()
+        lines = (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()
         assert any(json.loads(line)["kind"] == "operator" for line in lines)
     finally:
         bench.close()
@@ -267,3 +270,22 @@ def test_a_value_marked_bad_cannot_raise_a_process_alarm(bench):
     put("TIME_HI", (started + 60) // 65536)
     ids = {a["id"] for a in bench.scada.poll()["alarms"]}
     assert "SF-LT101" in ids and "LAL-101" not in ids
+
+
+def test_the_screen_stays_responsive_while_the_controller_does_not_answer():
+    silent = socket.create_server(("127.0.0.1", 0))      # accepts, never replies
+    client = ModbusClient("127.0.0.1", silent.getsockname()[1], timeout=2)
+    scada = Scada(client)
+    polling = threading.Thread(target=scada.poll)
+    polling.start()
+    try:
+        time.sleep(0.3)
+        assert polling.is_alive(), "test needs the poll to be waiting"
+        started = time.monotonic()
+        scada.frame(), scada.events(), scada.history(), scada.acknowledge()
+        assert time.monotonic() - started < 0.5
+    finally:
+        polling.join()
+        client.close()
+        silent.close()
+    assert scada.frame()["comms"] is False
