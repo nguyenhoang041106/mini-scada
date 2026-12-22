@@ -82,7 +82,7 @@ body.stale .mimic-panel, body.stale .readings { opacity: .45; }
 #mimic .alarm-mark text { font-size: 12px; font-weight: 800; fill: #111; }
 #mimic .alarm-mark .t1 { fill: #fff; }
 .alarm-mark.unacked, .mark-chip.unacked { animation: flash 1s steps(2, start) infinite; }
-@keyframes flash { to { opacity: .25; } }
+@keyframes flash { to { opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .alarm-mark.unacked, .mark-chip.unacked { animation: none; } }
 
 .key { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: .5rem 0 0; font-size: .8rem; color: var(--muted); }
@@ -152,7 +152,8 @@ dialog header { display: flex; justify-content: space-between; gap: 1rem; }
   h1 { flex-basis: 100%; }
   .columns { grid-template-columns: minmax(0, 1fr); }
   .tabs { padding-left: .25rem; padding-right: .25rem; }
-  .tabs a { padding: .5rem .55rem; }
+  .tabs { justify-content: space-between; gap: 0; }
+  .tabs a { padding: .5rem .3rem; font-size: .9rem; }
   .events li { grid-template-columns: 5rem minmax(0, 1fr); }
   .events .kind { display: none; }
 }

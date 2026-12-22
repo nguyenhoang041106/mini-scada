@@ -4,8 +4,8 @@
 |---|---|
 | M1 Modbus TCP frames, server, client | done |
 | M2 Water plant simulation and control logic | done |
-| M3 SCADA server (polling, alarms, events, history, HTTP) | not started |
-| M4 Operator dashboard | not started |
+| M3 SCADA server (polling, alarms, events, history, HTTP) | done |
+| M4 Operator dashboard | done |
 | M5 Recorded demo mode | not started |
 | M6 Docs, browser checks, independent review | not started |
 | M7 Improvements | not started |
@@ -25,3 +25,16 @@
   pump/filter operating point) and a water balance over 200 000 random steps.
 - Found by the 16-hour scenario test and fixed: peak demand could drain the
   clear tank below the level a backwash needs, so the filter never recovered.
+
+## M3
+- Polls the plant over Modbus only; 23 alarms with acknowledgement (ISA-18.2
+  states), event log (also written to a JSON lines file), trend history.
+- HTTP server with a live event stream, host and origin checks, size limits.
+
+## M4
+- Diagram (wide and tall layouts), trends, alarms, events, control screen,
+  device faceplates.
+- Browser tests in Google Chrome at desktop and phone widths.
+- Found by looking at it and by the tests, then fixed: a blocked inline style,
+  an instrument box over the filter, device names without hyphens, and a tab
+  pushed off a phone screen when the alarm badge showed.
