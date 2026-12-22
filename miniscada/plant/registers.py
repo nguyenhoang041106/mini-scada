@@ -72,6 +72,9 @@ def _inputs():
         ("TIME_HI", 1, "s", "plant time in seconds, high word"),
         ("TIME_LO", 1, "s", "plant time in seconds, low word"),
         ("HEARTBEAT", 1, "", "increments while the controller runs"),
+        ("USE_LT201_START", 100, "%", "filtration start level actually in use"),
+        ("USE_LT201_STOP", 100, "%", "filtration stop level actually in use"),
+        ("SUPPLY_TRIP", 100, "%", "T-201 level below which P-401 may not run"),
     ]
     return [Point("inputs", i, *row) for i, row in enumerate(rows)]
 

@@ -466,3 +466,95 @@ def test_a_manual_feed_pump_is_stopped_as_soon_as_a_backwash_begins():
     rig.operator.backwash_start = True
     rig.scan(1)                              # filter valves are still open here
     assert not rig.running["P201A"]
+
+
+# -- a routine pause is not a refusal -----------------------------------------
+
+def test_manual_dosing_resumes_after_filtration_pauses():
+    rig = Rig()
+    rig.measure["LT201"] = 50.0
+    rig.scan(5)
+    rig.manual("P301", True)
+    rig.operator.setpoints["DOSE_MANUAL"] = 50.0
+    rig.scan(3)
+    assert rig.running["P301"]
+    rig.measure["LT201"] = 95.0              # tank full: filtration pauses
+    rig.scan(60)
+    assert not rig.running["P301"] and rig.out.actuators.dose_pct == 0
+    rig.measure["LT201"] = 50.0
+    rig.scan(10)
+    assert rig.running["P301"] and rig.out.actuators.dose_pct == 50.0
+
+
+def test_a_manual_feed_pump_comes_back_after_a_backwash():
+    rig = Rig()
+    rig.measure["LT201"] = 70.0
+    rig.scan(5)
+    rig.manual("P201A", True)
+    rig.scan(2)
+    rig.operator.backwash_start = True
+    rig.scan(200)
+    assert rig.out.backwash_step == plc.BW_IDLE and not rig.out.backwash_fault
+    rig.scan(5)
+    assert rig.running["P201A"]
+
+
+def test_a_paused_command_is_still_dropped_if_something_then_goes_wrong():
+    rig = Rig()
+    rig.measure["LT201"] = 50.0
+    rig.scan(5)
+    rig.manual("P201A", True)
+    rig.scan(2)
+    rig.measure["LT201"] = 95.0              # filtration pauses the pump
+    rig.scan(5)
+    assert not rig.running["P201A"] and rig.operator.command["P201A"]
+    rig.measure["LT101"] = 5.0               # then the raw tank runs dry
+    rig.scan(2)
+    assert not rig.operator.command["P201A"]
+
+
+def test_a_pump_stopped_by_a_valve_the_operator_closed_stays_stopped():
+    rig = Rig()
+    open_in_manual(rig, "XV401")
+    rig.manual("P401", True)
+    rig.scan(3)
+    rig.manual("XV401", False)
+    rig.scan(3)
+    rig.manual("XV401", True)
+    rig.scan(3)
+    assert not rig.running["P401"] and not rig.operator.command["P401"]
+
+
+@pytest.mark.parametrize("start, stop", [(10.0, 15.0), (12.0, 17.0), (10.0, 92.0)])
+def test_low_raw_tank_setpoints_cannot_shut_filtration_out_for_good(start, stop):
+    rig = Rig()
+    rig.operator.setpoints.update(LT101_START=start, LT101_STOP=stop)
+    rig.measure.update(LT101=9.0, LT201=50.0)
+    rig.scan(5)
+    assert not rig.running["P201A"]
+    rig.measure["LT101"] = min(stop, 25.0)   # as full as intake will make it
+    rig.scan(10)
+    assert rig.running["P201A"]
+
+
+def test_the_levels_actually_in_use_are_reported():
+    rig = Rig()
+    rig.operator.setpoints.update(LT201_START=20.0, LT201_STOP=25.0, BACKWASH_TIME=300.0)
+    rig.scan()
+    levels = rig.out.levels
+    assert levels["SUPPLY_TRIP"] == pytest.approx(plc.backwash_start_level(300.0))
+    assert levels["USE_LT201_START"] > 40 and levels["USE_LT201_STOP"] >= levels["USE_LT201_START"] + 5
+    rig.operator.setpoints.update(LT201_START=75.0, LT201_STOP=90.0, BACKWASH_TIME=90.0)
+    rig.scan()
+    assert (rig.out.levels["USE_LT201_START"], rig.out.levels["USE_LT201_STOP"]) == (75.0, 90.0)
+
+
+def test_a_manual_start_of_the_standby_does_not_knock_out_the_running_pump():
+    rig = Rig()
+    rig.measure["LT201"] = 50.0
+    rig.scan(5)
+    assert rig.running["P201A"]
+    rig.manual("P201B", True)                # written straight to the coil
+    rig.scan(3)
+    assert rig.running["P201A"] and not rig.running["P201B"]
+    assert not rig.operator.command["P201B"]

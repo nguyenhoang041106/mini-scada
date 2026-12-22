@@ -71,6 +71,12 @@ class WebServer:
             thread.start()
             self._threads.append(thread)
 
+    def announce(self):
+        """Tell the open streams there is something new."""
+        with self.changed:
+            self.sequence += 1
+            self.changed.notify_all()
+
     def _poll_loop(self):
         while not self.stopping.wait(self.interval):
             try:
@@ -78,9 +84,7 @@ class WebServer:
             except Exception:              # a bug must not freeze the display silently
                 log.exception("poll failed")
                 continue
-            with self.changed:
-                self.sequence += 1
-                self.changed.notify_all()
+            self.announce()
 
     def stop(self):
         self.stopping.set()
@@ -213,9 +217,11 @@ class _Handler(BaseHTTPRequestHandler):
                     event_id = events[-1]["id"]
                 if history:
                     history_time = history[-1]["t"]
+                # Send again after the next poll or operator action, and at least
+                # once a second, so a slow poll is not taken for a dead server.
                 with app.changed:
                     app.changed.wait_for(
-                        lambda: app.sequence != sequence or app.stopping.is_set(), timeout=10)
+                        lambda: app.sequence != sequence or app.stopping.is_set(), timeout=1)
         except (ConnectionError, TimeoutError):
             pass                           # the browser went away
         finally:
@@ -263,6 +269,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._fail(HTTPStatus.NOT_FOUND, "not found")
                 return
         except CommandError as error:
+            self.app.announce()          # part of it may have happened
             self._fail(HTTPStatus.BAD_REQUEST, str(error))
             return
+        self.app.announce()
         self._json(HTTPStatus.OK, {"ok": True})

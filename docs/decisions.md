@@ -53,9 +53,13 @@ only ask. Automatic mode decides what is requested; an interlock can still say n
 **Switching to manual keeps the present state** (bumpless transfer): the manual
 command, and the dosing speed, are first set to what the device is doing.
 
-**A refused command is forgotten, not stored.** If an interlock or a fault stops
-a manual device, its command is cleared. Otherwise it would start by itself the
-moment the cause went away. The operator is told why a start was refused.
+**A refused command is forgotten; a paused one is kept.** If a fault or a
+protective interlock stops a manual device, its command is cleared and logged,
+so it cannot start by surprise when the cause goes away. A pump that was running
+and is only waiting for the plant's own routine (filtration pausing, a backwash,
+an automatic valve closing) starts again afterwards, and its faceplate says it
+is waiting. Forgetting those too left the water without chlorine after the next
+pause.
 
 **The duty filter pump alternates after each backwash**, and changes over if the
 duty pump trips.
@@ -66,8 +70,12 @@ stayed blocked for good. Distribution now stops at 18 % or higher, and a wash
 starts at 15 % or higher; both levels rise for a longer wash time, so that a
 wash that starts can finish.
 
-**Only one filter pump may run.** If both are asked for, the duty pump is
-preferred, or the one already running keeps going.
+**Only one filter pump may run.** The one already running keeps going. When both
+are free to start, a manual command comes before the automatic choice, and
+otherwise the duty pump is preferred.
+
+**Filtration levels are held above the supply reserve.** A lower setpoint is
+accepted, but the level in use is higher; the control screen shows both.
 
 **Invented plant, plausible numbers.** Sizes and rates are chosen so that things
 happen within minutes. It is not a design for a real works.

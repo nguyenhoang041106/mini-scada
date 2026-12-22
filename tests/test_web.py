@@ -3,6 +3,7 @@
 import http.client
 import json
 import socket
+import time
 
 import pytest
 
@@ -195,3 +196,60 @@ def test_hostile_posts_are_refused(app, payload, headers, status):
 def test_foreign_host_header_is_refused_for_reads_too(app):
     response, _ = request(app, "GET", "/api/meta", headers={"Host": "evil.example"})
     assert response.status == 403
+
+
+class SlowScada:
+    """A SCADA whose controller takes a long time to answer."""
+
+    generation = 0
+
+    def __init__(self):
+        self.polls = 0
+
+    def poll(self):
+        self.polls += 1
+        if self.polls > 1:
+            time.sleep(20)
+
+    def frame(self):
+        return {}
+
+    def events(self, after=0):
+        return []
+
+    def history(self):
+        return []
+
+    def acknowledge_shown(self, shown):
+        pass
+
+
+def stream_of(server):
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    connection.request("GET", "/api/stream")
+    return connection, connection.getresponse()
+
+
+def next_message(stream):
+    while not stream.readline().startswith(b"data: "):
+        pass
+
+
+def test_the_stream_keeps_talking_while_a_poll_is_slow(tmp_path):
+    server = WebServer(SlowScada(), tmp_path, port=0, interval=0.05)
+    server.start()
+    connection, stream = stream_of(server)
+    try:
+        next_message(stream)
+        started = time.monotonic()
+        next_message(stream)
+        assert time.monotonic() - started < 2.5
+        next_message(stream)                     # now waiting on the clock only
+        started = time.monotonic()
+        request((server, None), "POST", "/api/ack", b'{"alarms": []}',
+                {"Content-Type": "application/json"})
+        next_message(stream)
+        assert time.monotonic() - started < 0.5, "an acknowledgement shows at once"
+    finally:
+        connection.close()
+        server.stop()

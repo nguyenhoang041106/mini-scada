@@ -289,3 +289,52 @@ def test_the_screen_stays_responsive_while_the_controller_does_not_answer():
         client.close()
         silent.close()
     assert scada.frame()["comms"] is False
+
+
+def test_taking_a_stopped_dosing_pump_to_manual_keeps_the_chosen_speed(bench):
+    bench.scada.command({"type": "setpoint", "name": "SP_DOSE_MANUAL", "value": 50})
+    for valve in ("XV201", "XV202"):
+        bench.scada.command({"type": "mode", "device": valve, "auto": False})
+        bench.scada.command({"type": "command", "device": valve, "on": False})
+    bench.run(30)
+    assert not bench.sim.plant.pumps["P301"].running
+    bench.scada.command({"type": "mode", "device": "P301", "auto": False})
+    assert bench.run(5)["sp"]["SP_DOSE_MANUAL"] == 50.0
+
+
+def test_pressing_manual_again_changes_nothing(bench):
+    bench.scada.command({"type": "mode", "device": "P301", "auto": False})
+    bench.scada.command({"type": "setpoint", "name": "SP_DOSE_MANUAL", "value": 61})
+    before = bench.run(10)["d"]["P301_CMD"]
+    bench.scada.command({"type": "mode", "device": "P301", "auto": False})
+    frame = bench.run(5)
+    assert frame["sp"]["SP_DOSE_MANUAL"] == 61.0 and frame["d"]["P301_CMD"] == before
+
+
+def test_the_log_says_when_a_manual_command_is_cancelled(bench):
+    bench.scada.command({"type": "mode", "device": "P401", "auto": False})
+    bench.run(10)
+    bench.scada.command({"type": "fault", "name": "P401_TRIP", "active": True})
+    bench.run(10)
+    assert "P-401 manual command cancelled by a fault or interlock" in bench.messages()
+
+
+def test_a_deliberate_stop_is_not_logged_as_cancelled(bench):
+    bench.scada.command({"type": "mode", "device": "P401", "auto": False})
+    bench.run(10)
+    bench.scada.command({"type": "command", "device": "P401", "on": False})
+    bench.run(10)
+    assert not any("cancelled" in m for m in bench.messages())
+
+
+def test_start_and_stop_exactly_five_apart_are_accepted(bench):
+    bench.scada.command({"type": "setpoint", "name": "SP_LT101_START", "value": 30})
+    bench.scada.command({"type": "setpoint", "name": "SP_LT101_STOP", "value": 64.1})
+    bench.scada.command({"type": "setpoint", "name": "SP_LT101_START", "value": 59.1})
+    assert bench.run(5)["sp"]["SP_LT101_START"] == 59.1
+
+
+def test_the_frame_carries_the_levels_in_use(bench):
+    frame = bench.run(5)
+    assert frame["sp"]["SUPPLY_TRIP"] == pytest.approx(17.9, abs=0.05)
+    assert frame["sp"]["USE_LT201_START"] == 75.0

@@ -346,3 +346,64 @@ def test_the_banner_ignores_a_click_aimed_at_what_was_there_before(browser, stat
     page.locator("#banner-ack").click()
     sync_api.expect(banner).to_be_hidden()      # a deliberate click does work
     page.close()
+
+
+def test_focus_stays_with_the_same_alarm_when_a_new_one_sorts_above_it(browser, static_site):
+    page = open_demo(browser, static_site, DESKTOP)
+    focused = page.evaluate("""async () => {
+        const { renderAlarms } = await import('/js/views.js');
+        const list = document.createElement('ul');
+        document.body.append(list);
+        const alarm = (id, priority) => ({ id, priority, occurrence: 1, state: 'unacked',
+            raised: 0, message: id, tag: id });
+        const look = () => document.activeElement.getAttribute('aria-label')
+            || document.activeElement.tagName;
+        const seen = [];
+        renderAlarms(list, [alarm('first', 2)], () => {});
+        list.querySelector('button').focus();
+        renderAlarms(list, [alarm('urgent', 1), alarm('first', 2)], () => {});
+        await null;
+        seen.push(look());
+        renderAlarms(list, [alarm('urgent', 1)], () => {});
+        await null;
+        seen.push(look());
+        return seen;
+    }""")
+    assert focused == ["Acknowledge first", "UL"]
+    page.close()
+
+
+def test_the_control_screen_shows_the_levels_actually_in_use(browser, app):
+    page = open_page(browser, app, DESKTOP)
+    go(page, "control")
+    note = page.locator("#in-use-SP_LT201_START")
+    sync_api.expect(note).to_be_hidden()
+    for name, value in (("SP_LT201_START", "20"), ("SP_LT201_STOP", "25")):
+        field = page.locator(f"#in-{name}")
+        field.fill(value)
+        field.press("Enter")
+    sync_api.expect(note).to_contain_text("In use now: 29.9 %")
+    go(page, "overview")
+    page.locator("[data-device='P401'] .hit").click()
+    sync_api.expect(page.locator("#faceplate")).to_contain_text("T-201 above 17.9 %")
+    assert page.problems == []
+    page.close()
+
+
+def test_the_faceplate_says_when_a_manual_pump_is_only_waiting(browser, app):
+    page = open_page(browser, app, DESKTOP)
+    pump = page.locator("[data-device='P201A']")
+    sync_api.expect(pump).to_have_attribute(
+        "aria-label", "P-201A filter feed pump: Running, automatic", timeout=20000)
+    pump.locator(".hit").click()
+    faceplate = page.locator("#faceplate")
+    faceplate.get_by_role("button", name="Manual").click()
+    faceplate.get_by_role("button", name="Close", exact=True).first.click()
+    go(page, "control")
+    page.locator("#backwash").click()
+    go(page, "overview")
+    pump.locator(".hit").click()
+    sync_api.expect(faceplate).to_contain_text("Waiting: it will start again by itself")
+    faceplate.get_by_role("button", name="Stop").click()
+    sync_api.expect(faceplate).not_to_contain_text("Waiting:")
+    page.close()

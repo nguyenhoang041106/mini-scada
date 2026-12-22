@@ -62,8 +62,17 @@
 - The web page no longer stalls when the controller stops answering.
 - Line endings pinned and test files read with an explicit encoding, with
   Windows in mind. Nothing has been run on Windows.
+- A second review of the fixes found nine more faults, all fixed with tests: a
+  manual dosing command erased by a routine pause, and the manual dose set to
+  0 % by switching a stopped pump to manual (both caused by the first round of
+  fixes); low raw-tank setpoints shutting filtration out for good; keyboard
+  focus moving to another alarm; filtration levels silently overridden; a wrong
+  interlock text; a slow controller shown as a lost server; an evicted Modbus
+  client never closed; and the 5 % setpoint rule refusing exactly 5 %.
 
 ## Known limits
+- With the backwash trigger near its 30 kPa minimum, muddy water or high demand
+  causes a wash every few minutes and interrupts supply.
 - Browsers allow about six connections to one server, so more than about six tabs
   on one machine will stall.
 - Only one of the level and quality sensors, LT-101, can be made to fail in the

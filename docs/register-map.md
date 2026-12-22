@@ -138,6 +138,9 @@ Read only, function 04. Engineering value = raw / scale.
 | 11 | `TIME_HI` | 1 | s | plant time in seconds, high word |
 | 12 | `TIME_LO` | 1 | s | plant time in seconds, low word |
 | 13 | `HEARTBEAT` | 1 |  | increments while the controller runs |
+| 14 | `USE_LT201_START` | 100 | % | filtration start level actually in use |
+| 15 | `USE_LT201_STOP` | 100 | % | filtration stop level actually in use |
+| 16 | `SUPPLY_TRIP` | 100 | % | T-201 level below which P-401 may not run |
 
 ## Holding registers
 

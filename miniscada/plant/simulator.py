@@ -108,3 +108,5 @@ class PlantSimulator:
         self._write("BACKWASH_STEP", out.backwash_step)
         self._write("DUTY", 1 if out.duty == "P201A" else 2)
         self._write("HEARTBEAT", self.heartbeat)
+        for name, level in out.levels.items():
+            self._write(name, level)

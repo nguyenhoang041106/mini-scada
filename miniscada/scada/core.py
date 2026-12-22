@@ -111,7 +111,8 @@ class Scada:
         self._step = int(inputs["BACKWASH_STEP"])
         self._duty = int(inputs["DUTY"])
         self._bits = bits
-        self._setpoints = holding
+        levels = ("USE_LT201_START", "USE_LT201_STOP", "SUPPLY_TRIP")
+        self._setpoints = {**holding, **{name: inputs[name] for name in levels}}
         self._values = {tag: inputs[tag] for tag in ANALOGS}
 
         values = {**self._values, **bits, "COMMS_LOST": False,
@@ -139,6 +140,13 @@ class Scada:
         if int(inputs["DUTY"]) != self._duty:
             pump = "P201A" if int(inputs["DUTY"]) == 1 else "P201B"
             self.log.add(now, "equipment", f"Duty filter pump is now {R.label(pump)}")
+
+        for device in PUMPS + VALVES:
+            manual = not self._bits[f"{device}_AUTO"] and not bits[f"{device}_AUTO"]
+            dropped = self._bits[f"{device}_CMD"] and not bits[f"{device}_CMD"]
+            if manual and dropped and not bits[f"{device}_PERMIT"]:
+                self.log.add(now, "equipment", f"{R.label(device)} manual command cancelled "
+                                               "by a fault or interlock")
 
     def _apply(self, transitions):
         words = {"raised": "ALARM", "cleared": "Cleared", "acked": "Acknowledged"}
@@ -240,16 +248,20 @@ class Scada:
     def _set_mode(self, request):
         device, auto = self._device(request), self._boolean(request, "auto")
         _, address = R.locate(f"{device}_AUTO")
+        if bool(self.client.read_coils(address, 1)[0]) == auto:
+            return                      # already there: change nothing
         if auto:
             self.client.write_coil(address, True)
         else:
             # Bumpless transfer: the manual command starts at what the
-            # controller is commanding now, and dosing at its present speed.
-            if device == "P301":
+            # controller is commanding now, and a running dosing pump keeps its
+            # speed. A stopped one keeps the speed the operator chose for it.
+            fresh = self._read_table("discrete_inputs", self.client.read_discrete_inputs)
+            if device == "P301" and fresh["P301_OUT"]:
                 speed = self._read_table("inputs", self.client.read_input_registers)["P301_SPEED"]
                 _, dose = R.locate("SP_DOSE_MANUAL")
                 self.client.write_register(dose, R.to_raw("SP_DOSE_MANUAL", speed))
-            fresh = self._read_table("discrete_inputs", self.client.read_discrete_inputs)
+                self._log_operator(f"Dosing speed in manual set to the present {speed:g} %")
             self.client.write_coils(address, [False, fresh[f"{device}_OUT"]])
         self._log_operator(f"{R.label(device)} set to {'AUTO' if auto else 'MANUAL'}")
 
@@ -263,6 +275,8 @@ class Scada:
             if not bits[f"{device}_PERMIT"]:
                 raise CommandError(f"{R.label(device)} is blocked by an interlock or a fault")
         self.client.write_coil(address + 1, on)
+        with self._lock:                # so a deliberate stop is not read as a cancellation
+            self._bits[f"{device}_CMD"] = int(on)
         words = ("OPEN", "CLOSE") if device in VALVES else ("RUN", "STOP")
         self._log_operator(f"{R.label(device)} command: {words[0] if on else words[1]}")
 
@@ -274,15 +288,19 @@ class Scada:
         if isinstance(value, bool) or not isinstance(value, (int, float)) \
                 or not low <= value <= high:          # also refuses NaN and infinity
             raise CommandError(f"{name} must be a number from {low:g} to {high:g}")
+        _, address = R.locate(name)
+        raw = R.to_raw(name, value)
         tank, _, end = name[3:].partition("_")
         if tank in ("LT101", "LT201"):
-            present = self._read_table("holding", self.client.read_holding_registers)
-            if end == "START" and value > present[f"SP_{tank}_STOP"] - 5:
+            # compared as the whole numbers on the wire, so exactly 5 % apart passes
+            other = f"SP_{tank}_{'STOP' if end == 'START' else 'START'}"
+            present = self.client.read_holding_registers(R.locate(other)[1], 1)[0]
+            gap = R.to_raw(name, 5)
+            if end == "START" and raw > present - gap:
                 raise CommandError("the start level must be at least 5 % below the stop level")
-            if end == "STOP" and value < present[f"SP_{tank}_START"] + 5:
+            if end == "STOP" and raw < present + gap:
                 raise CommandError("the stop level must be at least 5 % above the start level")
-        _, address = R.locate(name)
-        self.client.write_register(address, R.to_raw(name, value))
+        self.client.write_register(address, raw)
         _, unit, title, _ = R.SETPOINT_INFO[name[3:]]
         self._log_operator(f"{title}: changed to {value:g} {unit}")
 

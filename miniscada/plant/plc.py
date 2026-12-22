@@ -25,6 +25,9 @@ DISTRIBUTION_HYSTERESIS_PCT = 7.0
 BACKWASH_START_PCT, BACKWASH_ABORT_PCT = 15.0, 10.0
 BACKWASH_MARGIN_PCT = 2.0
 MIN_DOSING_FLOW_M3H = 10.0
+# The raw tank level below which the filter pumps stop, and the level from which
+# they may run again (lower if the intake is set to stop below it).
+RAW_LOW_PCT, RAW_RESUME_PCT = 10.0, 20.0
 FILTER_VALVES = ("XV201", "XV202")
 WASH_VALVES = ("XV203", "XV204")
 BACKWASH_DEVICES = ("P202",) + FILTER_VALVES + WASH_VALVES
@@ -93,6 +96,7 @@ class Outputs:
     release: set          # manual commands to forget: the device is not obeying
     valve_faults: set     # valves that did not arrive in time
     backwash_ready: bool
+    levels: dict          # clear-water levels actually in use, %
 
 
 class Plc:
@@ -108,6 +112,7 @@ class Plc:
         self._dp_time = 0.0
         self._dose_integral = 0.0
         self._travel = dict.fromkeys(VALVES, 0.0)
+        self._obeying = set()   # manual pumps that are running, or only paused
 
     # -- sequence ------------------------------------------------------------
     def _backwash(self, sense, operator, dt):
@@ -189,9 +194,10 @@ class Plc:
             self.distribution_wanted = True
         elif clear < stop_supply:
             self.distribution_wanted = False
-        if raw < 10:
+        resume = min(RAW_RESUME_PCT, max(RAW_LOW_PCT + 2, setpoints["LT101_STOP"] - 2))
+        if raw < RAW_LOW_PCT:
             self.raw_water_ok = False
-        elif raw > 20:
+        elif raw > resume:
             self.raw_water_ok = True
 
         self._backwash(sense, operator, dt)
@@ -239,19 +245,33 @@ class Plc:
         def good(*tags):
             return not bad.intersection(tags)
 
-        feed_ok = (proven(*FILTER_VALVES) and good("LT101", "LT201") and raw > 8
-                   and clear < 97 and not washing and not self.backwash_fault)
-        permit = {
-            "P101": proven("XV101") and good("LT101") and raw < 95,
-            "P201A": feed_ok and not sense.running["P201B"],
-            "P201B": feed_ok and not sense.running["P201A"],
-            "P202": (proven(*WASH_VALVES) and filter_shut and good("LT201") and clear > BACKWASH_ABORT_PCT),
-            "P301": value["FT201"] > MIN_DOSING_FLOW_M3H,
-            "P401": proven("XV401") and good("LT201") and clear > trip_supply,
+        # A pump may run if nothing threatens it (safe) and the plant is lined
+        # up for it (ready): its valves open, water flowing, no wash going on.
+        feed_safe = (good("LT101", "LT201") and raw > 8 and clear < 97
+                     and not self.backwash_fault)
+        safe = {
+            "P101": good("LT101") and raw < 95,
+            "P201A": feed_safe and not sense.running["P201B"],
+            "P201B": feed_safe and not sense.running["P201A"],
+            "P202": good("LT201") and clear > BACKWASH_ABORT_PCT,
+            "P301": True,
+            "P401": good("LT201") and clear > trip_supply,
         }
+        needs = {"P101": ("XV101",), "P201A": FILTER_VALVES, "P201B": FILTER_VALVES,
+                 "P202": WASH_VALVES, "P301": (), "P401": ("XV401",)}
+        ready = {p: proven(*needs[p]) for p in PUMPS}
+        ready["P201A"] = ready["P201B"] = proven(*FILTER_VALVES) and not washing
+        ready["P202"] = proven(*WASH_VALVES) and filter_shut
+        ready["P301"] = value["FT201"] > MIN_DOSING_FLOW_M3H
+        permit = {p: safe[p] and ready[p] for p in PUMPS}
         # Both filter pumps asked for at once: only one may be let through.
         if wanted[self.duty] and wanted[other] and permit[self.duty] and permit[other]:
-            permit[self.duty if self.duty in sense.tripped else other] = False
+            automatic = [p for p in (self.duty, other) if operator.auto[p]]
+            if len(automatic) == 1:          # the operator's choice comes first
+                loser = automatic[0]
+            else:
+                loser = self.duty if self.duty in sense.tripped else other
+            permit[loser] = False
         inhibits = {p[:4] for p in PUMPS if wanted[p] and not permit[p]}
         permits = {p: permit[p] and p not in sense.tripped for p in PUMPS}
         pumps = {p: wanted[p] and permits[p] for p in PUMPS}
@@ -264,8 +284,21 @@ class Plc:
             permits[v] = filter_shut and not any(valves[f] for f in FILTER_VALVES)
 
         energised = {**pumps, **valves}
-        release = {d for d in PUMPS + VALVES
-                   if not operator.auto[d] and operator.command[d] and not energised[d]}
+        # A manual command that cannot be obeyed is forgotten, so that nothing
+        # starts by surprise later. The exception: a pump that was running and
+        # is only waiting for the plant's own routine (filtration pausing, a
+        # backwash, an automatic valve closing) carries on afterwards.
+        commanded = {d for d in PUMPS + VALVES if not operator.auto[d] and operator.command[d]}
+
+        def only_paused(p):
+            return (safe[p] and p not in sense.tripped and p != "P202" and all(
+                v in sense.open or (operator.auto[v] and self._travel[v] <= VALVE_TRAVEL_TIMEOUT_S)
+                for v in needs[p]))
+
+        paused = {p for p in PUMPS if p in commanded and not energised[p]
+                  and p in self._obeying and only_paused(p)}
+        self._obeying = {p for p in PUMPS if p in commanded and energised[p]} | paused
+        release = {d for d in commanded if not energised[d]} - paused
 
         for v in VALVES:
             arrived = v in (sense.open if valves[v] else sense.closed)
@@ -275,7 +308,9 @@ class Plc:
         dose = self._dose(value, bad, operator, pumps["P301"], dt)
         return Outputs(Actuators(pumps, valves, dose), step, self.backwash_fault,
                        inhibits, self.duty, permits, release, valve_faults,
-                       step == BW_IDLE and self._can_wash(sense, operator))
+                       step == BW_IDLE and self._can_wash(sense, operator),
+                       {"USE_LT201_START": filter_from, "USE_LT201_STOP": filter_to,
+                        "SUPPLY_TRIP": trip_supply})
 
     def _dose(self, value, bad, operator, running, dt):
         """Flow-paced dosing with PI trim on the chlorine residual."""

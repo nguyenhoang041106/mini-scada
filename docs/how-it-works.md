@@ -77,7 +77,9 @@ and writes the outputs.
 - **Hysteresis**: intake starts below 60 % and stops above 85 %, so the pump
   does not switch on and off around a single level.
 - **Interlocks**: conditions that must hold before something may run. A pump
-  needs its valve open and water to pump. These apply in manual mode too.
+  needs its valve open and water to pump. These apply in manual mode too. A
+  manual pump that is only waiting for the plant (no flow to dose, a backwash
+  running) carries on afterwards; one stopped by a fault stays stopped.
 - **Faults**: a pump that trips, or a valve that does not arrive within 15
   seconds, raises an alarm.
 - **Sequence**: the backwash is a list of steps. Each waits for proof (the valve

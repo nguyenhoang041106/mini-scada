@@ -36,7 +36,7 @@ export const DEVICES = {
   P301: { name: "P-301 chlorine dosing pump", kind: "pump", inhibit: "P301_INHIBIT",
     needs: "water flowing through the filter (never dose into still water)." },
   P401: { name: "P-401 distribution pump", kind: "pump", inhibit: "P401_INHIBIT",
-    needs: "XV-401 open and T-201 above 15 %." },
+    needs: (frame) => `XV-401 open and T-201 above ${(frame.sp?.SUPPLY_TRIP ?? 15).toFixed(1)} %.` },
   XV101: { name: "XV-101 intake valve", kind: "valve" },
   XV201: { name: "XV-201 filter inlet valve", kind: "valve", needs: "both wash valves closed." },
   XV202: { name: "XV-202 filter outlet valve", kind: "valve", needs: "both wash valves closed." },

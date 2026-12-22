@@ -156,3 +156,25 @@ def test_client_refuses_a_reply_for_another_transaction():
             client.read_input_registers(0, 1)
         assert not client.connected
     listener.close()
+
+
+def test_a_client_that_stopped_reading_is_dropped_outright(store):
+    server = ServerThread(store, host="127.0.0.1", port=0, max_clients=1).start()
+    stuck = socket.socket()
+    stuck.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+    stuck.connect(("127.0.0.1", server.port))
+    stuck.setblocking(False)
+    request = encode_frame(1, 1, bytes.fromhex("01 00 00 00 40"))
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline:            # fill every buffer on the way back
+        try:
+            stuck.send(request * 1000)
+        except BlockingIOError:
+            time.sleep(0.02)
+    newcomer = socket.create_connection(("127.0.0.1", server.port), timeout=2)
+    time.sleep(0.3)
+    started = time.monotonic()
+    server.stop()
+    assert time.monotonic() - started < 2
+    newcomer.close()
+    stuck.close()

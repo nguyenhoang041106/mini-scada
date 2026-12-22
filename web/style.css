@@ -136,6 +136,7 @@ body.stale .mimic-panel, body.stale .readings { opacity: .45; }
 .setpoint { display: grid; grid-template-columns: minmax(0, 1fr) 6.5rem auto; gap: .5rem; align-items: center; padding: .35rem 0; border-bottom: 1px solid var(--line); }
 .setpoint input { width: 100%; min-height: 36px; padding: .2rem .4rem; border: 1px solid #99a1ab; border-radius: 5px; }
 .setpoint small { display: block; color: var(--muted); }
+.setpoint .in-use { grid-column: 1 / -1; }
 #faults { display: flex; flex-wrap: wrap; gap: .4rem; }
 
 dialog { width: min(380px, calc(100vw - 2rem)); border: 1px solid #788; border-radius: 10px; padding: 1rem; color: var(--ink); background: var(--panel); }

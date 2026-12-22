@@ -36,7 +36,7 @@ class ModbusServer:
             return
         self._server.close()
         for writer in list(self._clients):
-            writer.close()
+            writer.transport.abort()
         await self._server.wait_closed()
         self._server = None
 
@@ -47,7 +47,7 @@ class ModbusServer:
             # forgotten connections cannot keep the SCADA out.
             idle = min(self._clients, key=self._clients.get)
             del self._clients[idle]
-            idle.close()
+            idle.transport.abort()      # close() would wait for it to read its replies
         self._clients[writer] = loop.time()
         decoder = FrameDecoder()
         try:

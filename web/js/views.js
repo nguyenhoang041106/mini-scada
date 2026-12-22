@@ -21,13 +21,13 @@ export function chip(alarm) {
 
 export function renderAlarms(list, alarms, acknowledge, limit) {
   once(list, JSON.stringify(alarms.map((a) => [a.id, a.state, a.occurrence])), () => {
-    // Rebuilding the list must not throw a keyboard user back to the top.
-    const buttons = [...list.querySelectorAll("button")];
-    const focused = buttons.indexOf(document.activeElement);
+    // Rebuilding the list must not move a keyboard user onto another alarm's
+    // button: follow the same alarm, or leave the buttons altogether.
+    const held = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     queueMicrotask(() => {
-      if (focused < 0) return;
-      const now = list.querySelectorAll("button");
-      if (now.length) now[Math.min(focused, now.length - 1)].focus();
+      if (!held) return;
+      const same = [...list.querySelectorAll("button")].find((b) => b.dataset.key === held);
+      if (same) same.focus();
       else { list.tabIndex = -1; list.focus(); }
     });
     if (!alarms.length) {
@@ -40,7 +40,8 @@ export function renderAlarms(list, alarms, acknowledge, limit) {
         el("span", { class: "title", text: alarm.message }),
         el("span", { class: "meta", text: `${clock(alarm.raised)} · ${alarm.id} · ${STATE_TEXT[alarm.state]}` })),
       alarm.state === "acked" ? ""
-        : el("button", { type: "button", onclick: () => acknowledge([alarm]), text: "Ack",
+        : el("button", { type: "button", "data-key": `${alarm.id}#${alarm.occurrence}`,
+          onclick: () => acknowledge([alarm]), text: "Ack",
           "aria-label": `Acknowledge ${alarm.message}` })));
     if (alarms.length > rows.length) {
       rows.push(el("li", {}, el("a", { href: "#alarms", text: `${alarms.length - rows.length} more…` })));
@@ -94,7 +95,8 @@ export function buildControl(meta, send) {
     } },
     el("label", { for: id }, `${info.title} (${info.unit})`,
       el("small", { text: `${info.note}, ${info.min} to ${info.max}` })),
-    input, el("button", { type: "submit", text: "Set" }));
+    input, el("button", { type: "submit", text: "Set" }),
+    el("small", { class: "in-use", id: `in-use-${name}`, hidden: true }));
   }));
   holder.querySelectorAll("input").forEach((input) =>
     input.addEventListener("input", () => { input.dataset.edited = "1"; }));
@@ -115,6 +117,14 @@ export function renderControl(frame, enabled) {
     if (value !== undefined && !input.dataset.edited && document.activeElement !== input) {
       input.value = value;
     }
+  }
+  // The controller may hold filtration levels above what was set.
+  for (const name of ["LT201_START", "LT201_STOP"]) {
+    const set = frame.sp?.[`SP_${name}`];
+    const used = frame.sp?.[`USE_${name}`];
+    const note = document.getElementById(`in-use-SP_${name}`);
+    note.hidden = used === undefined || Math.abs(used - set) < 0.05;
+    if (!note.hidden) note.textContent = `In use now: ${used.toFixed(1)} % (raised to keep water for a backwash).`;
   }
   for (const button of document.querySelectorAll("#faults button")) {
     button.setAttribute("aria-pressed", frame.d[`SIM_${button.dataset.fault}`] ? "true" : "false");
@@ -150,7 +160,11 @@ export class Faceplate {
     enabled = enabled && known;
     const blocked = info.inhibit && frame.d[info.inhibit];
     const alarms = frame.alarms.filter((a) => a.tag.startsWith(`${id}_`));
-    once(this.dialog, JSON.stringify([id, state.text, auto, blocked, enabled, alarms.map((a) => a.state)]), () => {
+    const needs = typeof info.needs === "function" ? info.needs(frame) : info.needs;
+    const waiting = known && !auto && info.kind === "pump" && Boolean(
+      frame.d[`${id}_CMD`] && !frame.d[`${id}_OUT`] && !frame.d[`${id}_PERMIT`]);
+    once(this.dialog, JSON.stringify([id, state.text, auto, blocked, enabled, needs, waiting,
+      alarms.map((a) => a.state)]), () => {
       const focused = document.activeElement?.dataset?.key;
       const button = (key, label, pressed, disabled, request) => el("button",
         { type: "button", "data-key": key, "aria-pressed": pressed === null ? null : String(pressed),
@@ -167,8 +181,10 @@ export class Faceplate {
         el("div", { class: "row", role: "group", "aria-label": "Command" },
           button("on", valve ? "Open" : "Start", null, auto, { type: "command", device: id, on: true }),
           button("off", valve ? "Close" : "Stop", null, auto, { type: "command", device: id, on: false })),
-        ...(blocked ? [el("p", { class: "note", text: `Blocked by an interlock. It needs ${info.needs}` })]
-          : info.needs ? [el("p", { class: "hint", text: `Interlock: needs ${info.needs}` })] : []),
+        ...(waiting ? [el("p", { class: "note",
+          text: "Waiting: it will start again by itself when the plant is ready. Press Stop to cancel." })] : []),
+        ...(blocked ? [el("p", { class: "note", text: `Blocked by an interlock. It needs ${needs}` })]
+          : needs ? [el("p", { class: "hint", text: `Interlock: needs ${needs}` })] : []),
         ...alarms.map((a) => el("p", {}, chip(a), ` ${a.message} (${STATE_TEXT[a.state]})`)),
         ...(enabled || !known ? []
           : [el("p", { class: "hint", text: "Controls are off in the recorded demo." })]));
