@@ -4,6 +4,10 @@ A Modbus TCP server that simulates a small water treatment plant, and an
 operator dashboard with a live diagram, trends, alarms with acknowledgement and
 an event log. The Modbus frames are implemented here, without a Modbus library.
 
+**[Try the recorded demo](https://nguyenhoang041106.github.io/mini-scada/)**: it replays a
+run of the real program in the browser. Plant controls are switched off; alarms
+can be acknowledged.
+
 ![Overview screen](docs/screenshots/overview-desktop.png)
 
 ## Run it
