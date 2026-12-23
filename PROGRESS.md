@@ -44,8 +44,10 @@
   and one setpoint change from the real program (same plant, Modbus server and client, SCADA core).
 - The demo is `web/` served as plain files; a test re-records the run and
   compares it with the committed file.
-- GitHub Actions workflows for tests and for publishing `web/` are written but
-  have never run, because nothing has been pushed.
+- GitHub Actions (2026-12-23): the test workflow passed on Ubuntu with Python
+  3.12 (252 passed, 2 skipped because mbpoll and tshark are not installed there;
+  9 JavaScript tests passed). The workflow that publishes `web/` needs GitHub
+  Pages set to "GitHub Actions" in the repository settings.
 
 ## M6
 - Documentation, generated register map, screenshots at both widths.
